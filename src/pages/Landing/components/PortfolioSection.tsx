@@ -1,0 +1,121 @@
+import { useEffect, useRef } from "react";
+import { ArrowButton, ArrowIcon, Reveal, TextAnim } from "./Common";
+
+const WORKS = [
+  { year: 2025, title: "Growth strategy for a fast-scaling retail brand.", art: "art-p1" },
+  { year: 2025, title: "Digital banking platform built for millions of users.", art: "art-p2" },
+  { year: 2024, title: "Complete brand relaunch for a modern wellness startup.", art: "art-p3" },
+];
+
+// Staggered timeline (1s per card, 0.3s apart); SCRUB ≈ seconds the motion trails the scroll
+const STAGGER = 0.3;
+const SCRUB = 2;
+
+export default function PortfolioSection() {
+  const listRef = useRef<HTMLUListElement>(null);
+  const cardRefs = useRef<(HTMLLIElement | null)[]>([]);
+
+  // Cards slide in from the right, driven by scroll position: from "list top hits viewport
+  // bottom" to "list bottom hits 40%". The shown progress eases toward the real one.
+  useEffect(() => {
+    let target = 0;
+    let shown = 0;
+    let frame = 0;
+    let last = 0;
+    const enabled = () => innerWidth >= 1199;
+
+    const render = () => {
+      const total = 1 + STAGGER * (cardRefs.current.length - 1);
+      cardRefs.current.forEach((card, i) => {
+        if (!card) return;
+        if (!enabled()) {
+          card.style.transform = "";
+          return;
+        }
+        const t = Math.min(Math.max(shown * total - i * STAGGER, 0), 1);
+        const eased = 1 - (1 - t) * (1 - t);
+        card.style.transform = `translate3d(${(1 - eased) * 100}%, 0, 0)`;
+      });
+    };
+    const step = (now: number) => {
+      const dt = Math.min((now - last) / 1000, 0.05);
+      last = now;
+      shown += (target - shown) * (1 - Math.exp((-6 / SCRUB) * dt));
+      if (Math.abs(target - shown) < 0.0005) shown = target;
+      render();
+      frame = shown !== target ? requestAnimationFrame(step) : 0;
+    };
+    const update = () => {
+      const list = listRef.current;
+      if (!list) return;
+      const r = list.getBoundingClientRect();
+      const start = r.top - innerHeight;
+      const end = r.bottom - innerHeight * 0.4;
+      target = Math.min(Math.max(-start / (end - start), 0), 1);
+      if (frame) return;
+      last = performance.now();
+      frame = requestAnimationFrame(step);
+    };
+
+    render();
+    update();
+    window.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+    };
+  }, []);
+
+  return (
+    <section className="portfolio" id="projects">
+      <svg className="portfolio-lines" viewBox="0 0 1440 260" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M0 200 C 240 120, 420 260, 720 170 S 1200 90, 1440 160" />
+        <path d="M0 230 C 260 150, 460 280, 740 200 S 1220 120, 1440 190" />
+        <path d="M0 255 C 280 180, 500 300, 760 230 S 1240 150, 1440 220" />
+      </svg>
+      <div className="container portfolio-grid">
+        <div className="portfolio-side">
+          {/* Sticky: stays pinned while the cards scroll past */}
+          <div className="portfolio-pin">
+            <Reveal as="span" anim="wow-up" className="pill-title">
+              Explore Portfolio
+            </Reveal>
+            <TextAnim text="Our Recent Work Examples." />
+            <Reveal as="p" anim="wow-up" delay={300}>
+              Real projects with measurable results for every client.
+            </Reveal>
+            <ArrowButton href="#" label="Explore more" delay={500} />
+          </div>
+        </div>
+        <ul ref={listRef} className="work-list">
+          {WORKS.map((w, i) => (
+            <li
+              key={w.title}
+              className="work-box"
+              ref={(el) => {
+                cardRefs.current[i] = el;
+              }}
+            >
+              {/* Two copies of the image for the stretch-and-blur hover swap */}
+              <div className="work-thumb">
+                <div className={`art ${w.art}`} />
+                <div className={`art ${w.art}`} />
+              </div>
+              <div className="work-content">
+                <span>[{w.year}]</span>
+                <h3>
+                  <a href="#">{w.title}</a>
+                </h3>
+                <a href="#" className="work-icon" aria-label="View project">
+                  <ArrowIcon />
+                </a>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+  );
+}

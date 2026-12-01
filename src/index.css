@@ -1,0 +1,370 @@
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Public+Sans:wght@400;500;600;700&display=swap") layer(base);
+
+@import "tailwindcss";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme {
+  --font-outfit: 'Inter', ui-sans-serif, system-ui, sans-serif;
+}
+
+/* ── Nexora app theme: the landing page's palette as Tailwind tokens (bg-primary,
+   text-heading, border-border, bg-surface-alt …) so every logged-in page shares it.
+   Values flip under .dark, which ThemeContext puts on <html>. ───────────────── */
+:root {
+  --nx-primary: #05a4bf;
+  --nx-primary-rgb: 5 164 191;
+  --nx-primary-dark: #04889e;
+  --nx-accent: #a9e1ff;
+  --nx-heading: #1f2937;
+  --nx-body: #3d4857;
+  --nx-muted: #7b8794;
+  --nx-surface: #f6fbfc;
+  --nx-surface-alt: #e6f8fb;
+  --nx-card: #ffffff;
+  --nx-border: #d5ecf0;
+  --nx-success: #22c55e;
+}
+.dark {
+  --nx-heading: #f1fbfc;
+  --nx-body: #9fb4b8;
+  --nx-muted: #6f878c;
+  --nx-surface: #011316;
+  --nx-surface-alt: #04212a;
+  --nx-card: #072a31;
+  --nx-border: #0f3d45;
+}
+
+@theme inline {
+  --color-primary: var(--nx-primary);
+  --color-primary-dark: var(--nx-primary-dark);
+  --color-accent: var(--nx-accent);
+  --color-heading: var(--nx-heading);
+  --color-body: var(--nx-body);
+  --color-muted: var(--nx-muted);
+  --color-surface: var(--nx-surface);
+  --color-surface-alt: var(--nx-surface-alt);
+  --color-card: var(--nx-card);
+  --color-border: var(--nx-border);
+  --color-success: var(--nx-success);
+
+  --font-heading: 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --font-body: 'Public Sans', ui-sans-serif, system-ui, sans-serif;
+
+  /* shadows the pages ported from algo-admin use (shadow-theme-xs / -lg) */
+  --shadow-theme-xs: 0px 1px 2px 0px rgba(16, 24, 40, 0.05);
+  --shadow-theme-lg: 0px 12px 16px -4px rgba(16, 24, 40, 0.08), 0px 4px 6px -2px rgba(16, 24, 40, 0.03);
+}
+
+@layer base {
+  body {
+    @apply relative font-normal font-outfit bg-white;
+  }
+  /* Tailwind v4's preflight resets buttons to the arrow cursor; bring back the hand */
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+}
+
+/* ── Top menu (layout/TopMenu.tsx): the landing page's sticky header, same sizes ── */
+@keyframes nx-header-in { from { opacity: 0; transform: translateY(-100%); } to { opacity: 1; transform: none; } }
+.topmenu-bar {
+  position: fixed; inset: 0 0 auto; z-index: 40;
+  background: var(--nx-card); box-shadow: 0 8px 24px rgba(149, 157, 165, 0.2);
+  animation: nx-header-in 0.5s ease-in-out;
+  transition: background 0.4s;
+}
+.dark .topmenu-bar { box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
+.topmenu-inner {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 24px;
+  height: 76px; margin: 0 30px;
+}
+@media (max-width: 1399px) { .topmenu-inner { margin: 0 15px; } }
+
+.topmenu-nav { display: none; min-width: 0; height: 100%; align-items: center; gap: 8px; }
+.topmenu-scroll { min-width: 0; flex: 1; height: 100%; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.topmenu-scroll::-webkit-scrollbar { display: none; }
+/* w-max + auto margins: centred like the landing menu when it fits, scrollable when it doesn't */
+.topmenu-links { display: flex; align-items: center; gap: 11px; width: max-content; height: 100%; margin: 0 auto; padding: 0 4px; }
+.topmenu-links > div { height: 100%; display: flex; align-items: center; }
+.topmenu-link {
+  position: relative; display: inline-flex; align-items: center; gap: 3px; padding: 20px 0; cursor: pointer; white-space: nowrap;
+  font-family: 'Inter', ui-sans-serif, system-ui, sans-serif; font-size: 14px; font-weight: 500;
+  color: var(--nx-heading); transition: color 0.4s ease-in-out;
+}
+.topmenu-link:hover, .topmenu-link.open, .topmenu-link.active { color: var(--nx-primary); }
+.topmenu-link .chev { width: 13px; height: 13px; transition: transform 0.3s; }
+.topmenu-link.open .chev { transform: rotate(180deg); }
+@media (min-width: 1200px) { .topmenu-nav { display: flex; } }
+/* link size/spacing step up with the screen, reaching the landing menu's 16px on wide screens */
+@media (min-width: 1400px) { .topmenu-links { gap: 18px; } .topmenu-link { gap: 4px; font-size: 15px; } .topmenu-link .chev { width: 15px; height: 15px; } }
+@media (min-width: 1600px) { .topmenu-links { gap: 30px; } .topmenu-link { font-size: 16px; } }
+
+.topmenu-theme {
+  width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0;
+  background: var(--nx-surface-alt); color: var(--nx-heading); position: relative; overflow: hidden; cursor: pointer;
+}
+.topmenu-theme svg { position: absolute; width: 20px; height: 20px; fill: currentColor; transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.4s; }
+.topmenu-theme .moon { transform: translateY(30px) rotate(-90deg); opacity: 0; }
+.dark .topmenu-theme .sun { transform: translateY(-30px) rotate(90deg); opacity: 0; }
+.dark .topmenu-theme .moon { transform: none; opacity: 1; }
+
+.topmenu-burger { display: flex; width: 44px; height: 44px; flex-direction: column; justify-content: center; align-items: flex-end; gap: 6px; cursor: pointer; }
+.topmenu-burger span { display: block; height: 2px; background: var(--nx-heading); border-radius: 2px; transition: width 0.3s; }
+.topmenu-burger span:nth-child(1) { width: 26px; }
+.topmenu-burger span:nth-child(2) { width: 18px; }
+.topmenu-burger span:nth-child(3) { width: 22px; }
+.topmenu-burger:hover span { width: 26px; }
+@media (min-width: 1200px) { .topmenu-burger { display: none; } }
+
+/* dropdowns: the landing page's card (16px radius, soft shadow) */
+.topmenu-card {
+  border-radius: 16px; border: 1px solid var(--nx-border); background: var(--nx-card);
+  box-shadow: 0 20px 50px -20px rgba(31, 41, 55, 0.25);
+}
+.dark .topmenu-card { box-shadow: 0 20px 50px -20px rgba(0, 0, 0, 0.6); }
+@keyframes nx-submenu-pop {
+  from { opacity: 0; transform: translateY(-6px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+.desktop-submenu-pop {
+  transform-origin: top left;
+  animation: nx-submenu-pop 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.topmenu-scroll-arrow {
+  box-shadow: 0 10px 24px rgb(var(--nx-primary-rgb) / 0.3);
+}
+.topmenu-logo-mark {
+  background: linear-gradient(135deg, var(--nx-primary), #4cc3d6);
+  transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.topmenu-logo-mark::after {
+  content: ""; position: absolute; inset: 9px; border-radius: 4px; background: var(--nx-accent);
+}
+.topmenu-logo:hover .topmenu-logo-mark { transform: rotate(225deg); }
+.topmenu-mobile-subitem-active {
+  background: linear-gradient(90deg, rgb(var(--nx-primary-rgb) / 0.14), rgb(var(--nx-primary-rgb) / 0.03) 72%, transparent);
+}
+.topmenu-mobile-subitem-rail-active { background: rgb(var(--nx-primary-rgb) / 0.4); }
+.topmenu-mobile-subitem-branch-active { background: rgb(var(--nx-primary-rgb) / 0.5); }
+.topmenu-mobile-subitem-dot-active { box-shadow: 0 0 0 4px rgb(var(--nx-primary-rgb) / 0.15); }
+
+/* ── Modal (components/ui/modal): pop in like the landing page's cards ── */
+@keyframes nx-modal-pop { from { opacity: 0; transform: translateY(16px) scale(0.98); } to { opacity: 1; transform: none; } }
+.modal-pop { animation: nx-modal-pop 0.35s cubic-bezier(0.22, 1, 0.36, 1); }
+
+/* ── Cards fade up as they mount (AlgoTest Positions etc.) ── */
+@keyframes nx-fade-up { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+.nx-fade-up { animation: nx-fade-up 0.6s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+@media (prefers-reduced-motion: reduce) { .nx-fade-up, .modal-pop { animation: none; } }
+
+/* ── Accordion: the landing page FAQ's open/close look, for app lists ── */
+.nx-acc-item {
+  background: var(--nx-card); border: 1px solid var(--nx-border); border-radius: 12px;
+  transition: border-color 0.3s, box-shadow 0.4s, background 0.4s;
+}
+.nx-acc-item:hover { box-shadow: 0 20px 50px -28px rgba(31, 41, 55, 0.35); }
+.nx-acc-item.open { border-color: var(--nx-primary); box-shadow: 0 20px 50px -28px rgb(var(--nx-primary-rgb) / 0.45); }
+.nx-acc-icon {
+  flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--nx-surface-alt); position: relative; cursor: pointer;
+  transition: background 0.3s, transform 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.nx-acc-icon.sm { width: 26px; height: 26px; }
+.nx-acc-icon::before, .nx-acc-icon::after {
+  content: ""; position: absolute; left: 50%; top: 50%; width: 12px; height: 2px; border-radius: 2px; background: var(--nx-heading);
+  transform: translate(-50%, -50%); transition: transform 0.4s cubic-bezier(0.22, 1, 0.36, 1), background 0.3s;
+}
+.nx-acc-icon.sm::before, .nx-acc-icon.sm::after { width: 10px; }
+.nx-acc-icon::after { transform: translate(-50%, -50%) rotate(90deg); }
+.nx-acc-icon:hover { background: rgb(var(--nx-primary-rgb) / 0.15); }
+.nx-acc-icon.open { background: var(--nx-primary); transform: rotate(180deg); }
+.nx-acc-icon.open::before, .nx-acc-icon.open::after { background: #fff; }
+.nx-acc-icon.open::after { transform: translate(-50%, -50%) rotate(0); }
+
+/* ── Tree: child rows hang off their parent (rail sits under the parent row's +/− button) (portfolio → strategies) ──
+   Each .nx-tree-item draws its own piece of the rail (::before) plus a branch and dot
+   into its row (::after), so the rail always ends at the last child's branch. */
+.nx-tree { position: relative; padding-left: 61px; }
+.nx-tree-item { position: relative; }
+.nx-tree-item::before {
+  content: ""; position: absolute; left: -24px; top: -12px; height: calc(100% + 12px); width: 2px;
+  background: rgb(var(--nx-primary-rgb) / 0.3); border-radius: 2px;
+}
+.nx-tree-item:first-child::before { top: -14px; height: calc(100% + 14px); }
+.nx-tree-item:last-child::before { height: 37px; }
+.nx-tree-item:first-child:last-child::before { height: 39px; }
+.nx-tree-item::after {
+  content: ""; position: absolute; left: -24px; top: 23px; width: 12px; height: 2px;
+  background: rgb(var(--nx-primary-rgb) / 0.3);
+}
+/* child card: tinted, with a teal edge on the left, so it never reads as a parent */
+.nx-acc-item.child {
+  background: color-mix(in srgb, #c6f7cd 6%, var(--nx-card));
+  transition: transform 0.3s, border-color 0.3s, box-shadow 0.3s, background 0.4s;
+  border-left: 3px solid rgb(var(--nx-primary-rgb) / 0.2);
+  border-radius: 10px;
+}
+/* hover: same small lift as the Total MTM card in the sidebar */
+.nx-acc-item.child:hover {
+  transform: translateY(-2px);
+  border-color: rgb(var(--nx-primary-rgb) / 0.5);
+  box-shadow: 0 14px 30px -18px rgb(var(--nx-primary-rgb) / 0.6);
+}
+/* the strategy's live MTM: plain card with a green / red left edge; a light green / red glow on hover only (₹0 stays neutral) */
+.nx-acc-item.child.profit { background: var(--nx-card); border-left-color: rgb(34 197 94 / 0.25); }
+.nx-acc-item.child.loss { background: var(--nx-card); border-left-color: rgb(239 68 68 / 0.22); }
+.nx-acc-item.child.profit:hover { border-color: rgb(34 197 94 / 0.3); box-shadow: 0 6px 14px -10px rgb(34 197 94 / 0.35); }
+.nx-acc-item.child.loss:hover { border-color: rgb(239 68 68 / 0.25); box-shadow: 0 6px 14px -10px rgb(239 68 68 / 0.3); }
+.nx-acc-item.child.open { border-color: var(--nx-primary); border-left-color: var(--nx-primary); }
+.nx-tree-item.open::after, .nx-tree-item:hover::after { background: var(--nx-primary); }
+/* the child's +/− sits on the card's left edge, where the branch line meets it */
+.nx-tree-toggle {
+  position: absolute; left: -13px; top: 11px; z-index: 1;
+  background: var(--nx-card); box-shadow: inset 0 0 0 2px rgb(var(--nx-primary-rgb) / 0.45);
+}
+.nx-tree-toggle.parent { top: 13px; }
+.nx-tree-toggle:not(.open):hover { background: var(--nx-surface-alt); }
+.nx-tree-toggle.open { box-shadow: 0 6px 14px -6px rgb(var(--nx-primary-rgb) / 0.8); }
+
+/* ── Buttons: the landing page's .btn — pill, a circle fills from the centre on hover ── */
+.nx-btn {
+  position: relative; isolation: isolate; overflow: hidden;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  border-radius: 9999px; border: 1.5px solid transparent; white-space: nowrap; cursor: pointer;
+  font-family: 'Inter', ui-sans-serif, system-ui, sans-serif; font-weight: 600;
+  transition: color 0.4s, border-color 0.4s, transform 0.3s;
+}
+.nx-btn::before {
+  content: ""; position: absolute; left: 50%; top: 50%; z-index: -1;
+  width: 140%; aspect-ratio: 1; border-radius: 50%;
+  transform: translate(-50%, -50%) scale(0);
+  transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.nx-btn:hover:not(:disabled)::before { transform: translate(-50%, -50%) scale(1); }
+.nx-btn:active:not(:disabled) { transform: scale(0.97); }
+.nx-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* solid teal → fills with the heading colour (landing .btn-primary) */
+.nx-btn-primary { background: var(--nx-primary); color: #fff; }
+.nx-btn-primary::before { background: var(--nx-heading); }
+.nx-btn-primary:hover:not(:disabled) { color: var(--nx-card); }
+/* outline → fills teal (landing .btn-outline) */
+.nx-btn-outline { background: var(--nx-card); border-color: var(--nx-border); color: var(--nx-heading); }
+.nx-btn-outline::before { background: var(--nx-primary); }
+.nx-btn-outline:hover:not(:disabled) { color: #fff; border-color: var(--nx-primary); }
+/* teal outline → fills teal */
+.nx-btn-soft { background: var(--nx-card); border-color: var(--nx-primary); color: var(--nx-primary); }
+.nx-btn-soft::before { background: var(--nx-primary); }
+.nx-btn-soft:hover:not(:disabled) { color: #fff; }
+/* amber outline (square off a running row) → fills amber */
+.nx-btn-warn { background: var(--nx-card); border-color: rgb(245 158 11 / 0.5); color: #d97706; }
+.dark .nx-btn-warn { color: #fbbf24; }
+.nx-btn-warn::before { background: #f59e0b; }
+.nx-btn-warn:hover:not(:disabled) { color: #fff; border-color: #f59e0b; }
+/* red outline → fills red */
+.nx-btn-danger { background: rgb(239 68 68 / 0.08); border-color: rgb(239 68 68 / 0.45); color: #ef4444; }
+.nx-btn-danger::before { background: #ef4444; }
+.nx-btn-danger:hover:not(:disabled) { color: #fff; border-color: #ef4444; }
+/* solid red (confirm square off) → fills with the heading colour */
+.nx-btn-danger-solid { background: #dc2626; color: #fff; }
+.nx-btn-danger-solid::before { background: var(--nx-heading); }
+.nx-btn-danger-solid:hover:not(:disabled) { color: var(--nx-card); }
+
+
+
+/* ── PnL Analysis (pages/crypto/CryptoPnlAnalysis.tsx) ── */
+/* section headers ("Profit Percentage with / without carry forward Month"): icon, title,
+   one-line caption and a hairline underneath */
+.nx-section-head {
+  display: flex; align-items: center; gap: 12px;
+  padding-bottom: 12px; margin-bottom: 4px;
+  border-bottom: 1px solid var(--nx-border);
+}
+
+/* PnL Analysis motion + card styling */
+@keyframes nx-rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+.nx-rise { animation: nx-rise 0.7s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+/* backwards, not both: once finished the animation lets go of transform, so hover lifts work */
+.nx-stagger > * { animation: nx-rise 0.7s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+.nx-stagger > *:nth-child(2) { animation-delay: 70ms; }
+.nx-stagger > *:nth-child(3) { animation-delay: 140ms; }
+.nx-stagger > *:nth-child(4) { animation-delay: 210ms; }
+.nx-stagger > *:nth-child(5) { animation-delay: 280ms; }
+.nx-stagger > *:nth-child(6) { animation-delay: 350ms; }
+.nx-stagger > *:nth-child(7) { animation-delay: 420ms; }
+.nx-stagger > *:nth-child(8) { animation-delay: 490ms; }
+.nx-stagger > *:nth-child(n+9) { animation-delay: 560ms; }
+
+/* stat / target cards: plain card, gentle lift on hover */
+.nx-stat-card { transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.3s, border-color 0.3s; }
+.nx-stat-card:hover { transform: translateY(-2px); border-color: rgb(var(--nx-primary-rgb) / 0.35); box-shadow: 0 12px 24px -16px rgba(16, 24, 40, 0.25); }
+
+/* panel titles get a short teal bar in front */
+.nx-panel-title { display: inline-flex; align-items: center; gap: 10px; }
+.nx-panel-title::before { content: ""; width: 4px; height: 18px; border-radius: 4px; background: linear-gradient(var(--nx-primary), #4cc3d6); }
+
+/* progress bars: gradient fill that grows in, with a soft shine sweeping across */
+@keyframes nx-grow { from { transform: scaleX(0); } }
+@keyframes nx-shine { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+.nx-progress { position: relative; overflow: hidden; transform-origin: left; animation: nx-grow 1.1s cubic-bezier(0.22, 1, 0.36, 1) both;
+  background: linear-gradient(90deg, var(--nx-primary), #22c55e); }
+.nx-progress.down { background: linear-gradient(90deg, #f87171, #dc2626); }
+.nx-progress::after { content: ""; position: absolute; inset: 0; width: 40%; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.45), transparent); animation: nx-shine 2.6s ease-in-out 1.2s infinite; }
+
+/* Calendar PNL day cells: hover animation — lift + slight grow with a tone-coloured shadow,
+   the date strip fills solid green / red, a soft shine sweeps across, the date pops */
+@keyframes nx-pop { 0% { transform: scale(1); } 45% { transform: scale(1.28); } 100% { transform: scale(1); } }
+@keyframes nx-sweep { from { transform: translateX(-120%) skewX(-18deg); } to { transform: translateX(320%) skewX(-18deg); } }
+.nx-cal-day {
+  position: relative;
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.35s, border-color 0.35s;
+}
+.nx-cal-day::after {
+  content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 35%; pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+  transform: translateX(-120%) skewX(-18deg);
+}
+.dark .nx-cal-day::after { background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.12), transparent); }
+.nx-cal-day:hover::after { animation: nx-sweep 0.9s ease-out; }
+.nx-cal-day:hover { transform: translateY(-5px) scale(1.02); z-index: 1; box-shadow: 0 18px 32px -18px rgb(var(--nx-primary-rgb) / 0.6); }
+.nx-cal-day.up:hover { border-color: #16a34a; box-shadow: 0 18px 32px -16px rgba(22, 163, 74, 0.55); }
+.nx-cal-day.down:hover { border-color: #dc2626; box-shadow: 0 18px 32px -16px rgba(220, 38, 38, 0.5); }
+.nx-cal-head { transition: background-color 0.35s, color 0.35s; }
+.nx-cal-day.up:hover .nx-cal-head { background-color: #16a34a; color: #fff; }
+.nx-cal-day.down:hover .nx-cal-head { background-color: #dc2626; color: #fff; }
+.nx-cal-day:not(.up):not(.down):hover .nx-cal-head { background-color: var(--nx-primary); color: #fff; }
+.nx-cal-day:hover .nx-cal-date { animation: nx-pop 0.45s cubic-bezier(0.22, 1, 0.36, 1); }
+
+@media (prefers-reduced-motion: reduce) {
+  .nx-rise, .nx-stagger > *, .nx-progress, .nx-progress::after, .nx-cal-day:hover::after, .nx-cal-day:hover .nx-cal-date { animation: none; }
+}
+
+
+/* ── BTC / ETH hanging sign (components/common/CryptoDayTicker.tsx) ──
+   a still board, 75% of the screen wide, hung from the top menu's bottom edge by a short chain at each corner */
+.nx-hang { position: relative; z-index: 5; }
+.nx-hang-swing { position: relative; padding-top: 16px; width: 75vw; max-width: 100%; }
+/* chain: oval links stacked down, alternating face-on / side-on */
+.nx-chain {
+  position: absolute; top: 0; width: 12px; height: 20px;
+  background:
+    radial-gradient(ellipse 4.5px 6px at 50% 50%, transparent 50%, #6f7f89 56%, #6f7f89 88%, transparent 94%) 0 0 / 12px 12px repeat-y,
+    linear-gradient(#6f7f89, #6f7f89) 50% 6px / 2.4px 12px repeat-y;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.18));
+}
+.dark .nx-chain { filter: brightness(1.25); }
+.nx-chain.left { left: 4px; }
+.nx-chain.right { right: 4px; }
+/* the board, with a ring where each chain meets it */
+.nx-board {
+  position: relative; border-radius: 12px; background: var(--nx-card);
+  border: 1.5px solid rgb(var(--nx-primary-rgb) / 0.45);
+  box-shadow: 0 14px 28px -14px rgba(1, 19, 22, 0.45), inset 0 3px 0 rgb(var(--nx-primary-rgb) / 0.9);
+}
+.nx-board::before, .nx-board::after {
+  content: ""; position: absolute; top: -5px; width: 10px; height: 10px; border-radius: 50%;
+  background: var(--nx-card); border: 2.5px solid #6f7f89;
+}
+.nx-board::before { left: 5px; }
+.nx-board::after { right: 5px; }

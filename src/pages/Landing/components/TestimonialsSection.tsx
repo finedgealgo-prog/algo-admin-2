@@ -4,7 +4,7 @@ import { ArrowButton, Avatars, Reveal, TextAnim } from "./Common";
 type Testimonial = { quote: string; name: string; role: string; avatar: string };
 
 const TESTIMONIALS: Testimonial[] = [
-  { quote: "Nexora rebuilt our go-to-market plan in six weeks. Revenue is up 40% and the whole leadership team is finally pulling in the same direction.", name: "Priya Raman", role: "CEO, Lumora", avatar: "a1" },
+  { quote: "FinEdgeAlgo rebuilt our go-to-market plan in six weeks. Revenue is up 40% and the whole leadership team is finally pulling in the same direction.", name: "Priya Raman", role: "CEO, Lumora", avatar: "a1" },
   { quote: "Their strategists and engineers worked like part of our own team. The new platform launched on time and under budget.", name: "Daniel Brooks", role: "CTO, Quantix", avatar: "a2" },
   { quote: "Clear communication, honest advice and real results. The first consultancy we have renewed three years in a row.", name: "Arjun Mehta", role: "Founder, Zenpath", avatar: "a3" },
   { quote: "They helped us cut operating costs by 30% without slowing growth. Every recommendation came with data behind it.", name: "Sofia Martins", role: "COO, Vertex", avatar: "a4" },
@@ -147,21 +147,21 @@ export default function TestimonialsSection() {
     <section className="testimonials-wall" id="testimonials">
       <div className="container tw-grid">
         <div className="tw-intro">
-          <Reveal as="span" anim="wow-up" className="pill-title">
-            Clients feedback
+          <Reveal as="span" anim="rise-up" className="pill-title">
+            What clients say
           </Reveal>
           <TextAnim text={"Loved by teams\nthat love to grow."} />
-          <Reveal as="p" anim="wow-up" delay={300}>
+          <Reveal as="p" anim="rise-up" delay={300}>
             Hear from the founders and leaders who trusted us with their biggest growth decisions.
           </Reveal>
-          <Reveal anim="wow-up" delay={400} className="tw-rating">
+          <Reveal anim="rise-up" delay={400} className="tw-rating">
             <strong>4.9</strong>
             <div>
               <div className="tw-stars">★★★★★</div>
               <span>from 2,000+ verified reviews</span>
             </div>
           </Reveal>
-          <Reveal anim="wow-up" delay={500} className="tw-proof">
+          <Reveal anim="rise-up" delay={500} className="tw-proof">
             <Avatars />
             <p>
               Join <b>850+</b> companies growing with us

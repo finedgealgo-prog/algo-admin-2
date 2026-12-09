@@ -36,6 +36,7 @@ import {
   type LazyLegForm,
   type BacktestTrade,
 } from "../../pages/Backtest/Strategy";
+import DateInput from "../ui/DateInput";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL as string;
 // Routes only algo-2_0 (8010) serves — ported over from old algo.trade (8000).
@@ -925,22 +926,22 @@ export default function StrategyConfigModal({
             <div className="flex flex-wrap items-center gap-2 text-sm">
               <label className="flex items-center gap-1.5 text-body">
                 From
-                <input
-                  type="date"
+                <DateInput
                   value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
+                  max={endDate || undefined}
+                  onChange={setStartDate}
                   disabled={backtestLoading}
-                  className="rounded border border-border px-2 py-1 text-sm text-body disabled:opacity-60"
+                  className="min-w-[170px] rounded border border-border px-2 py-1 text-sm text-body"
                 />
               </label>
               <label className="flex items-center gap-1.5 text-body">
                 To
-                <input
-                  type="date"
+                <DateInput
                   value={endDate}
-                  onChange={(e) => setEndDate(e.target.value)}
+                  min={startDate || undefined}
+                  onChange={setEndDate}
                   disabled={backtestLoading}
-                  className="rounded border border-border px-2 py-1 text-sm text-body disabled:opacity-60"
+                  className="min-w-[170px] rounded border border-border px-2 py-1 text-sm text-body"
                 />
               </label>
               {signalTradeWindows && signalTradeWindows.length > 0 && (

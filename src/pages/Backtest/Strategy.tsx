@@ -6,6 +6,7 @@ import ImportAlgtstModal from "../../components/common/ImportAlgtstModal";
 import Select, { type Option } from "../../components/form/Select";
 import { Modal } from "../../components/ui/modal";
 import Button from "../../components/ui/button/Button";
+import DateInput from "../../components/ui/DateInput";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string) || "http://localhost:8010/algo";
 // Routes only algo-2_0 (8010) serves — ported over from old algo.trade (8000).
@@ -3221,6 +3222,15 @@ export function idleLegToLazyForm(name: string, cfg: LegConfig): LazyLegForm {
 
 // ─── Main page ───────────────────────────────────────────────────────────────
 
+/** Today and the same day one year back, as YYYY-MM-DD (local date). */
+export function lastOneYear() {
+  const iso = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const end = new Date();
+  const start = new Date(end);
+  start.setFullYear(end.getFullYear() - 1);
+  return { start: iso(start), end: iso(end) };
+}
+
 // `editStrategyId` + `embedded`: the Fast Forward pages' "edit strategy"
 // popup reuses this exact builder for one saved strategy — config section
 // only (no backtest date range / results / credits), Cancel + Update footer.
@@ -3229,7 +3239,16 @@ export default function BacktestStrategy({
   embedded = false,
   onCancel,
   onUpdated,
+  scan,
 }: {
+  // Crypto → Strategy (CryptoStrategyScan.tsx): same builder + from/to dates, but the
+  // single-backtest header, results and footer are replaced by the caller's panel.
+  scan?: {
+    initialPayload?: { start_date: string; end_date: string; strategy: object } | null;
+    useSavedDates?: boolean; // show the payload's own from/to dates (viewing a past scan)
+    ticker?: string; // BTCUSD / ETHUSD: the asset tab the scan page is on
+    renderPanel: (getPayload: () => object | null, legCount: number) => ReactNode;
+  };
   editStrategyId?: string;
   embedded?: boolean;
   onCancel?: () => void;
@@ -3556,14 +3575,8 @@ export default function BacktestStrategy({
   const strategy_id = editStrategyId || routeStrategyId;
   const navigate = useNavigate();
 
-  useEffect(() => {
-    if (!strategy_id) return;
-    fetch(`${API_BASE}/strategy/${strategy_id}`)
-      .then((r) => r.json())
-      .then((data) => {
-        setLoadedStrategyData(data);
-        const cfg = data?.full_config?.strategy;
-        if (!cfg) return;
+  // Fills every builder field from a saved strategy definition.
+  const applyStrategyConfig = (cfg: any) => {
 
         // Crypto strategy (BTCUSD/ETHUSD — AlgoTest exports write it as
         // "DELTA_BTCUSD") opens on the Delta Exchange tab with that tab's
@@ -3683,9 +3696,34 @@ export default function BacktestStrategy({
             setTrailingTrailBy(String(otrail.Value.TrailBy ?? "0"));
           }
         }
+  };
+
+  useEffect(() => {
+    if (!strategy_id) return;
+    fetch(`${API_BASE}/strategy/${strategy_id}`)
+      .then((r) => r.json())
+      .then((data) => {
+        setLoadedStrategyData(data);
+        const cfg = data?.full_config?.strategy;
+        if (cfg) applyStrategyConfig(cfg);
       })
       .catch((err) => console.error("Failed to fetch strategy:", err));
   }, [strategy_id]);
+
+  // Scan page: open on Delta Exchange, or restore the last scanned definition + dates.
+  useEffect(() => {
+    if (!scan) return;
+    handleTopTabClick(DELTA_EXCHANGE_TAB);
+    // AlgoTest's own crypto request has WeeklyOldRegime false
+    const last = scan.initialPayload;
+    setIncludePreviousRegime(!!(last?.strategy as { WeeklyOldRegime?: boolean } | undefined)?.WeeklyOldRegime);
+    if (last) applyStrategyConfig(last.strategy);
+    if (scan.ticker) setSelectedIndex(scan.ticker);
+    // always the last one year up to today; still editable in the date fields
+    const range = scan.useSavedDates && last ? { start: last.start_date, end: last.end_date } : lastOneYear();
+    setStartDate(range.start);
+    setEndDate(range.end);
+  }, []);
 
   const builderStraddleOnChange = (key: string, val: string) => {
     if (key === "strikeValue") setBuilderStrikeValue(val);
@@ -4096,7 +4134,7 @@ export default function BacktestStrategy({
   return (
     <div>
       <StatusToast toast={toast} onClose={() => setToast(null)} />
-      {!embedded && (
+      {!embedded && !scan && (
       <PageMeta
         title="Backtest Strategy | Algo Admin"
         description="Backtest strategy builder page"
@@ -4152,7 +4190,7 @@ export default function BacktestStrategy({
                 >
                   {strategy_id && loadedStrategyData?.name ? loadedStrategyData.name : "Strategy"}
                 </h1>
-                {!embedded && (<>
+                {!embedded && !scan && (<>
                 <ActionButton
                   label="Import .algtst"
                   onClick={() => setImportModalOpen(true)}
@@ -4200,7 +4238,7 @@ export default function BacktestStrategy({
               </div>
             </div>
 
-            {!embedded && (
+            {!embedded && !scan && (
             <div className="flex flex-wrap items-start gap-8 xl:gap-10">
               <StatBlock label="Credits Available" value="265" action="Add" />
               <StatBlock
@@ -4779,27 +4817,28 @@ export default function BacktestStrategy({
                   <label className="text-sm font-normal leading-6 text-body">
                     Start Date
                   </label>
-                  <input
-                    type="date"
+                  <DateInput
                     value={startDate}
-                    onChange={(e) => setStartDate(e.target.value)}
-                    className="rounded border border-primary/20 px-2 py-1 text-sm text-body focus:outline-none"
+                    max={endDate || undefined}
+                    onChange={setStartDate}
+                    className="min-w-[170px] rounded border border-primary/20 px-2 py-1 text-sm text-body focus:outline-none"
                   />
                 </div>
                 <div className="flex items-center justify-between gap-3">
                   <label className="text-sm font-normal leading-6 text-body">
                     End Date
                   </label>
-                  <input
-                    type="date"
+                  <DateInput
                     value={endDate}
-                    onChange={(e) => setEndDate(e.target.value)}
-                    className="rounded border border-primary/20 px-2 py-1 text-sm text-body focus:outline-none"
+                    min={startDate || undefined}
+                    onChange={setEndDate}
+                    className="min-w-[170px] rounded border border-primary/20 px-2 py-1 text-sm text-body focus:outline-none"
                   />
                 </div>
               </div>
             </div>
 
+            {!scan && (<>
             {/* Info note */}
             <p className="flex items-center justify-end gap-2 rounded bg-amber-500/10 p-2 px-4 text-sm font-semibold text-amber-500">
               <svg
@@ -5226,11 +5265,14 @@ export default function BacktestStrategy({
               </div>
             </div>
             </>)}
+            </>)}
           </div>
         </div>
       </div>
 
-      {!embedded && (
+      {scan && <div className="mt-5">{scan.renderPanel(buildBacktestPayload, legs.length)}</div>}
+
+      {!embedded && !scan && (
       <div className="sticky bottom-0 z-10 flex w-full flex-col items-end justify-center bg-card shadow-[0_-6px_20px_rgba(15,23,42,0.12)]">
         <div className="flex w-full items-center justify-end gap-3 bg-card p-3 px-6">
           {!strategy_id && (

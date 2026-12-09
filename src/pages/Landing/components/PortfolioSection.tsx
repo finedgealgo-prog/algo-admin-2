@@ -79,36 +79,36 @@ export default function PortfolioSection() {
         <div className="portfolio-side">
           {/* Sticky: stays pinned while the cards scroll past */}
           <div className="portfolio-pin">
-            <Reveal as="span" anim="wow-up" className="pill-title">
+            <Reveal as="span" anim="rise-up" className="pill-title">
               Explore Portfolio
             </Reveal>
             <TextAnim text="Our Recent Work Examples." />
-            <Reveal as="p" anim="wow-up" delay={300}>
+            <Reveal as="p" anim="rise-up" delay={300}>
               Real projects with measurable results for every client.
             </Reveal>
             <ArrowButton href="#" label="Explore more" delay={500} />
           </div>
         </div>
-        <ul ref={listRef} className="work-list">
+        <ul ref={listRef} className="case-list">
           {WORKS.map((w, i) => (
             <li
               key={w.title}
-              className="work-box"
+              className="case-card"
               ref={(el) => {
                 cardRefs.current[i] = el;
               }}
             >
               {/* Two copies of the image for the stretch-and-blur hover swap */}
-              <div className="work-thumb">
+              <div className="case-thumb">
                 <div className={`art ${w.art}`} />
                 <div className={`art ${w.art}`} />
               </div>
-              <div className="work-content">
+              <div className="case-body">
                 <span>[{w.year}]</span>
                 <h3>
                   <a href="#">{w.title}</a>
                 </h3>
-                <a href="#" className="work-icon" aria-label="View project">
+                <a href="#" className="case-link" aria-label="View project">
                   <ArrowIcon />
                 </a>
               </div>

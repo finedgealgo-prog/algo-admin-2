@@ -18,8 +18,10 @@ export function forceLogout(message = "Session expired. Please sign in again."):
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(USER_KEY);
   sessionStorage.setItem(SESSION_MESSAGE_KEY, message);
-  if (!window.location.pathname.startsWith("/signin")) {
-    window.location.assign("/signin");
+  // BASE_URL: "/" locally, "/algo-2/" on the live build (served at finedgealgo.com/algo-2)
+  const signin = `${import.meta.env.BASE_URL}signin`;
+  if (!window.location.pathname.startsWith(signin)) {
+    window.location.assign(signin);
   }
 }
 

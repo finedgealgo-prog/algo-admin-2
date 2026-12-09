@@ -41,7 +41,7 @@ export default function SignInForm() {
       <In d={100}>
         <span className="auth-eyebrow">Welcome back</span>
         <h1 className="auth-title">
-          Sign in to <em>Nexora</em>
+          Sign in to <em>FinEdgeAlgo</em>
         </h1>
         <p className="auth-sub">Enter your mobile number and password to sign in!</p>
       </In>

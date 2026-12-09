@@ -15,6 +15,7 @@ import {
   Tag,
   UserCheck,
   Users,
+  Wallet,
   Zap,
 } from "lucide-react";
 
@@ -73,6 +74,9 @@ export const NAV_ITEMS: NavItem[] = [
       { label: "Open Interest", href: "/simulator/crypto-open-interest" },
       { label: "Straddle Chart", href: "/simulator/crypto-straddle-chart" },
       { label: "PnL Analysis", href: "/crypto/pnl-analysis" },
+      { label: "Strategy Backtest", href: "/crypto/strategy-backtest" },
+      { label: "Strategy", href: "/crypto/strategy" },
+      { label: "AlgoTest Accounts", href: "/crypto/algotest-accounts" },
     ],
   },
   {
@@ -169,12 +173,21 @@ export const ADMIN_NAV_ITEMS: NavItem[] = [
   { id: "admin-virtual-trade", label: "Virtual Trade", icon: Zap, href: "/admin/virtual-trade" },
 ];
 
-// Investor logins (role "investor") see only these two pages.
+// Investor logins (role "investor") see only these pages. Crypto → Strategy Backtest is
+// safe for them: the API sends investors anonymised strategies ("Strategy 1", "Strategy 2" …,
+// no real names / AlgoTest ids / portfolio name — routers/crypto_backtest.py).
 export const INVESTOR_NAV_ITEMS: NavItem[] = [
   { id: "pnl-analysis", label: "PnL Analysis", icon: BarChart3, href: "/crypto/pnl-analysis" },
   { id: "positions", label: "Positions", icon: Briefcase, href: "/algotest-positions" },
+  { id: "my-investment", label: "My Investment", icon: Wallet, href: "/my-investment" },
+  {
+    id: "crypto",
+    label: "Crypto",
+    icon: Bitcoin,
+    children: [{ label: "Strategy Backtest", href: "/crypto/strategy-backtest" }],
+  },
 ];
-export const INVESTOR_PATHS = INVESTOR_NAV_ITEMS.map((i) => i.href!);
+export const INVESTOR_PATHS = INVESTOR_NAV_ITEMS.flatMap((i) => (i.children ? i.children.map((c) => c.href) : [i.href!]));
 
 // Extra menu for a sub-admin (role "subadmin"): manage investor logins.
 export const INVESTORS_NAV_ITEM: NavItem = {
@@ -183,9 +196,19 @@ export const INVESTORS_NAV_ITEM: NavItem = {
   icon: Users,
   children: [
     { label: "Investors", href: "/investors" },
+    { label: "Investor History", href: "/investors/history" },
     { label: "API Accounts", href: "/investors/accounts" },
+    { label: "AlgoTest Accounts", href: "/crypto/algotest-accounts" },
   ],
 };
+
+// A sub-admin's main menu: NAV_ITEMS plus Crypto → Backtest Upload (daily AlgoTest upload;
+// the API refuses it for anyone else — routers/crypto_backtest.py).
+export const SUBADMIN_NAV_ITEMS: NavItem[] = NAV_ITEMS.map((item) =>
+  item.id === "crypto"
+    ? { ...item, children: [...(item.children ?? []), { label: "Backtest Upload", href: "/crypto/backtest-upload" }] }
+    : item,
+);
 
 // Exact match, or a prefix match for routes that carry dynamic segments.
 export function isHrefActive(pathname: string, href: string): boolean {

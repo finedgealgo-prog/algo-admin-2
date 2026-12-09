@@ -1,3 +1,4 @@
+import BrandLogo from "../../../components/common/BrandLogo";
 import { Reveal } from "./Common";
 
 const QUICK_LINKS = [
@@ -13,9 +14,8 @@ export default function LandingFooter() {
     <footer className="footer">
       <div className="container footer-grid">
         <Reveal delay={100}>
-          <a href="#home" className="logo">
-            <span className="logo-mark" />
-            Nexora
+          <a href="#home" className="logo" aria-label="FinEdgeAlgo home">
+            <BrandLogo className="h-14 w-auto" tone="dark-bg" />
           </a>
           <p>Strategy, design and technology consulting for businesses that want to grow with confidence.</p>
           <div className="footer-social">
@@ -50,14 +50,14 @@ export default function LandingFooter() {
           <h4>Contact</h4>
           <ul className="footer-contact">
             <li>12 Market Street, Chennai</li>
-            <li>hello@nexora.com</li>
+            <li>hello@finedgealgo.com</li>
             <li>+91 98765 43210</li>
           </ul>
         </Reveal>
       </div>
-      <div className="footer-bottom">
+      <div className="footer-legal">
         <div className="container">
-          <p>© {new Date().getFullYear()} Nexora. All rights reserved.</p>
+          <p>© {new Date().getFullYear()} FinEdgeAlgo. All rights reserved.</p>
         </div>
       </div>
     </footer>

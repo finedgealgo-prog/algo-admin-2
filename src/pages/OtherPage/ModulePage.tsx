@@ -10,7 +10,7 @@ export default function ModulePage() {
 
   return (
     <>
-      <PageMeta title={`${label} | Nexora`} description={`${section} – ${label}`} />
+      <PageMeta title={`${label} | FinEdgeAlgo`} description={`${section} – ${label}`} />
       <div className="mx-auto max-w-6xl">
         <nav className="mb-2 flex items-center gap-2 text-sm text-muted">
           <Link to="/dashboard" className="transition-colors hover:text-primary">
@@ -36,7 +36,7 @@ export default function ModulePage() {
           <h2 className="relative mb-2 font-heading text-xl font-bold text-heading">This page is coming over from algo-admin</h2>
           <p className="relative mx-auto mb-6 max-w-md text-body">
             <span className="font-semibold text-heading">{section}</span> → <span className="font-semibold text-heading">{label}</span> will live
-            here once it's moved, styled with the Nexora theme.
+            here once it's moved, styled with the FinEdgeAlgo theme.
           </p>
           <code className="relative inline-flex items-center gap-2 rounded-full bg-surface-alt px-4 py-2 text-sm text-primary">
             {pathname}

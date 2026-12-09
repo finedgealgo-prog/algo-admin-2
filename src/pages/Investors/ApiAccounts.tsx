@@ -124,7 +124,7 @@ export default function ApiAccounts() {
 
   return (
     <>
-      <PageMeta title="API Accounts | Nexora" description="Delta API accounts for PnL Analysis and investors" />
+      <PageMeta title="API Accounts | FinEdgeAlgo" description="Delta API accounts for PnL Analysis and investors" />
       <div className="mx-auto w-full max-w-6xl font-body">
         <div className="nx-fade-up mb-5 flex flex-wrap items-end justify-between gap-4">
           <div>

@@ -106,7 +106,7 @@ export default function ServicesSection() {
     <section className="section services" id="services">
       <div className="container">
         <div className="section-head center">
-          <Reveal as="span" className="sub-title">
+          <Reveal as="span" className="eyebrow">
             What We Do
           </Reveal>
           <ScrollFill text="Services Built For Modern Businesses" />

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Navigate } from "react-router";
+import { Link, Navigate } from "react-router";
 import PageMeta from "../../components/common/PageMeta";
 import { Modal } from "../../components/ui/modal";
 import { useAuth } from "../../context/AuthContext";
@@ -95,12 +95,12 @@ export default function Investors() {
 
   return (
     <>
-      <PageMeta title="Investors | Nexora" description="Investor logins and their PnL accounts" />
+      <PageMeta title="Investors | FinEdgeAlgo" description="Investor logins and their PnL accounts" />
       <div className="mx-auto w-full max-w-6xl font-body">
         <div className="nx-fade-up mb-5 flex flex-wrap items-end justify-between gap-4">
           <div>
             <h1 className="font-heading text-2xl font-extrabold tracking-tight text-heading">Investors</h1>
-            <p className="text-[13px] text-muted">Logins you create here see only PnL Analysis (their PnL account) and Positions (their AlgoTest account, read-only). Add new Delta API keys on <a href="/investors/accounts" className="font-semibold text-primary hover:underline">API Accounts</a>.</p>
+            <p className="text-[13px] text-muted">Logins you create here see only PnL Analysis (their PnL account) and Positions (their AlgoTest account, read-only). Add new Delta API keys on <Link to="/investors/accounts" className="font-semibold text-primary hover:underline">API Accounts</Link>.</p>
           </div>
           <button type="button" onClick={() => { setFormError(""); setForm({ ...EMPTY, pnl_account_id: accounts[0]?.id ?? "", algotest_broker_id: brokers[0]?.id ?? "" }); }}
             className="nx-btn nx-btn-primary h-10 px-5 text-[13px]">+ Add investor</button>

@@ -90,7 +90,7 @@ export default function Landing() {
 
   return (
     <LandingContext.Provider value={context}>
-      <PageMeta title="Nexora – Business Consulting" description="Strategy, design and technology consulting for growing businesses." />
+      <PageMeta title="FinEdgeAlgo – Smart Algo Trading" description="Strategy, design and technology consulting for growing businesses." />
       <div
         className={`landing-page ${menuOpen ? "menu-open" : ""} ${cursorActive ? "has-cursor" : ""}`}
         onClick={onClick}

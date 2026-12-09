@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { ChevronDown, ChevronLeft, ChevronRight, LogOut, X } from "lucide-react";
+import BrandLogo from "../components/common/BrandLogo";
 import { useAuth } from "../context/AuthContext";
 import { useTheme } from "../context/ThemeContext";
-import { ADMIN_NAV_ITEMS, INVESTOR_NAV_ITEMS, INVESTORS_NAV_ITEM, NAV_ITEMS, isHrefActive, isItemActive, type NavItem, type SubItem } from "./navItems";
+import { ADMIN_NAV_ITEMS, INVESTOR_NAV_ITEMS, INVESTORS_NAV_ITEM, NAV_ITEMS, SUBADMIN_NAV_ITEMS, isHrefActive, isItemActive, type NavItem, type SubItem } from "./navItems";
 
 // Ported from algo-admin's layout/TopMenu.tsx — same menus and behaviour (hover
 // dropdowns, scroll arrows, mobile drawer). The look follows the landing page's sticky
@@ -12,9 +13,8 @@ import { ADMIN_NAV_ITEMS, INVESTOR_NAV_ITEMS, INVESTORS_NAV_ITEM, NAV_ITEMS, isH
 
 function Logo() {
   return (
-    <Link to="/dashboard" className="topmenu-logo flex min-w-0 items-center gap-2.5 font-heading text-[26px] font-extrabold text-heading">
-      <span className="topmenu-logo-mark relative h-[34px] w-[34px] shrink-0 rotate-45 rounded-[10px]" />
-      Nexora
+    <Link to="/dashboard" className="flex min-w-0 shrink-0 items-center" aria-label="FinEdgeAlgo home">
+      <BrandLogo className="h-[60px] w-auto" />
     </Link>
   );
 }
@@ -88,7 +88,7 @@ export default function TopMenu() {
   const isAdmin = Boolean(user?.is_admin);
   const navItems = user?.role === "investor" ? INVESTOR_NAV_ITEMS
     : isAdmin ? ADMIN_NAV_ITEMS
-    : user?.role === "subadmin" ? [...NAV_ITEMS, INVESTORS_NAV_ITEM]
+    : user?.role === "subadmin" ? [...SUBADMIN_NAV_ITEMS, INVESTORS_NAV_ITEM]
     : NAV_ITEMS;
   const [openDesktopMenu, setOpenDesktopMenu] = useState<string | null>(null);
   const [openMobileMenu, setOpenMobileMenu] = useState<string>(

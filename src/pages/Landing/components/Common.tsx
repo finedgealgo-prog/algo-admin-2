@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ElementType, type ReactNode } from "r
 import { useInView, useScrollFrame } from "../hooks";
 import { useLanding } from "../LandingContext";
 
-type Anim = "fade-up" | "wow-up" | "fade-left" | "fade-right" | "zoom-in";
+type Anim = "fade-up" | "rise-up" | "fade-left" | "fade-right" | "zoom-in";
 
 type RevealProps = {
   as?: ElementType;
@@ -45,7 +45,7 @@ export function TextAnim({ as: Tag = "h2", text, className = "" }: { as?: Elemen
   let n = 0;
 
   return (
-    <Tag ref={ref} className={`text-anim ${inView ? "in" : ""} ${className}`}>
+    <Tag ref={ref} className={`letter-rise ${inView ? "in" : ""} ${className}`}>
       {text.split("\n").map((line, li) => (
         <span key={li}>
           {li > 0 && <br />}
@@ -131,12 +131,12 @@ export const ArrowIcon = () => (
 /** Teal pill button whose arrow hops from the right to the left on hover. */
 export function ArrowButton({ href, label, className = "", delay = 0 }: { href: string; label: string; className?: string; delay?: number }) {
   return (
-    <Reveal as="a" href={href} anim="wow-up" delay={delay} className={`arrow-btn ${className}`}>
-      <span className="ab-arrow ab-left">
+    <Reveal as="a" href={href} anim="rise-up" delay={delay} className={`hop-btn ${className}`}>
+      <span className="hop-icon hop-in">
         <ArrowIcon />
       </span>
-      <span className="ab-text">{label}</span>
-      <span className="ab-arrow ab-right">
+      <span className="hop-label">{label}</span>
+      <span className="hop-icon hop-out">
         <ArrowIcon />
       </span>
     </Reveal>

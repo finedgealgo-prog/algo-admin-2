@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "dev:live": "vite --mode live",
+    "build": "tsc -b && node build-node16.mjs production",
+    "build:local": "tsc -b && node build-node16.mjs development",
     "lint": "eslint .",
     "preview": "vite preview"
   },

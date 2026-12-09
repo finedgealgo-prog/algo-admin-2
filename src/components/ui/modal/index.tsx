@@ -68,7 +68,7 @@ export const Modal: React.FC<ModalProps> = ({
   // Portalled to <body>: a transformed / animated ancestor (e.g. a card with .nx-fade-up)
   // would otherwise become the containing block for this position:fixed overlay and trap it.
   return createPortal(
-    <div className="fixed inset-0 flex items-center justify-center overflow-y-auto modal z-99999">
+    <div className="fixed inset-0 flex items-center-safe justify-center overflow-y-auto py-2 modal z-99999">
       {!isFullscreen && (
         <div
           className={`fixed inset-0 h-full w-full ${overlayClassName}`}

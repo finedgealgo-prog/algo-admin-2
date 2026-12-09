@@ -7,7 +7,7 @@ const PLANS = [
     desc: "For small teams getting started.",
     monthly: 49,
     yearly: 39,
-    features: ["Strategy session", "Market analysis", "Email support"],
+    features: ["Strategy session", "Market analysis", "Support by email"],
     missing: ["Dedicated manager"],
   },
   {
@@ -50,7 +50,7 @@ export default function PricingSection() {
     <section className="section pricing" id="pricing">
       <div className="container">
         <div className="section-head center">
-          <Reveal as="span" className="sub-title">
+          <Reveal as="span" className="eyebrow">
             Pricing Plans
           </Reveal>
           <ScrollFill text="Simple Plans For Every Stage" />

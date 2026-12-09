@@ -253,7 +253,7 @@ async function fetchMtmHistory(records: MtmExecution[]): Promise<Record<string, 
   return res.json();
 }
 
-// ── FastForward2's MtmGroupChart (SVG + instant hover tooltip), in the Nexora colours ──
+// ── FastForward2's MtmGroupChart (SVG + instant hover tooltip), in the FinEdgeAlgo colours ──
 function MtmGroupChart({ timestamps, mtmValues, drawdownValues, spotValues, showSpot, ticker, isCrypto, showUsd, currentMtm }: {
   timestamps: string[]; mtmValues: number[]; drawdownValues: number[]; spotValues: Array<number | null>;
   showSpot: boolean; ticker: string; isCrypto: boolean; showUsd: boolean; currentMtm: number;

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import { useTheme } from "../../../context/ThemeContext";
+import BrandLogo from "../../../components/common/BrandLogo";
 import { useScrollFrame } from "../hooks";
 import { ArrowIcon } from "./Common";
 
@@ -21,9 +22,8 @@ const SOCIAL = [
 ];
 
 const Logo = () => (
-  <a href="#home" className="logo">
-    <span className="logo-mark" />
-    Nexora
+  <a href="#home" className="logo" aria-label="FinEdgeAlgo home">
+    <BrandLogo className="h-[60px] w-auto" />
   </a>
 );
 
@@ -84,12 +84,12 @@ export default function LandingHeader({ menuOpen, setMenuOpen }: Props) {
                   <path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z" />
                 </svg>
               </button>
-              <Link to="/signin" className="arrow-btn nav-cta">
-                <span className="ab-arrow ab-left">
+              <Link to="/signin" className="hop-btn nav-cta">
+                <span className="hop-icon hop-in">
                   <ArrowIcon />
                 </span>
-                <span className="ab-text">Login</span>
-                <span className="ab-arrow ab-right">
+                <span className="hop-label">Login</span>
+                <span className="hop-icon hop-out">
                   <ArrowIcon />
                 </span>
               </Link>
@@ -103,15 +103,15 @@ export default function LandingHeader({ menuOpen, setMenuOpen }: Props) {
         </div>
       </header>
 
-      <div className="offcanvas-overlay" onClick={() => setMenuOpen(false)} />
-      <aside className="offcanvas" aria-hidden={!menuOpen}>
-        <div className="offcanvas-head">
+      <div className="drawer-overlay" onClick={() => setMenuOpen(false)} />
+      <aside className="drawer" aria-hidden={!menuOpen}>
+        <div className="drawer-head">
           <Logo />
-          <button className="offcanvas-close" aria-label="Close menu" onClick={() => setMenuOpen(false)}>
+          <button className="drawer-close" aria-label="Close menu" onClick={() => setMenuOpen(false)}>
             &times;
           </button>
         </div>
-        <ul className="offcanvas-nav">
+        <ul className="drawer-nav">
           {NAV_LINKS.map(({ id, label }, i) => (
             <li key={id} style={{ transitionDelay: `${0.15 + i * 0.07}s` }}>
               <a href={`#${id}`} onClick={() => setMenuOpen(false)}>
@@ -120,10 +120,19 @@ export default function LandingHeader({ menuOpen, setMenuOpen }: Props) {
             </li>
           ))}
         </ul>
-        <div className="offcanvas-contact">
+        <Link to="/signin" className="hop-btn drawer-login" onClick={() => setMenuOpen(false)}>
+          <span className="hop-icon hop-in">
+            <ArrowIcon />
+          </span>
+          <span className="hop-label">Login</span>
+          <span className="hop-icon hop-out">
+            <ArrowIcon />
+          </span>
+        </Link>
+        <div className="drawer-contact">
           <h4>Contact Info</h4>
           <p>12 Market Street, Chennai</p>
-          <p>hello@nexora.com</p>
+          <p>hello@finedgealgo.com</p>
           <p>+91 98765 43210</p>
         </div>
       </aside>

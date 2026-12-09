@@ -31,11 +31,11 @@ export default function FaqSection() {
           </div>
         </Reveal>
         <div>
-          <Reveal as="span" className="sub-title">
+          <Reveal as="span" className="eyebrow">
             FAQ
           </Reveal>
           <ScrollFill text="Frequently Asked Questions" />
-          <div className="accordion">
+          <div className="faq-list">
             {FAQS.map((item, i) => (
               <Reveal key={item.q} delay={i * 150} className={`acc-item ${open === i ? "open" : ""}`}>
                 <button className="acc-head" onClick={() => setOpen(open === i ? null : i)}>

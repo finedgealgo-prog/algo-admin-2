@@ -1,5 +1,6 @@
 import type React from "react";
 import { Link } from "react-router";
+import BrandLogo from "../../components/common/BrandLogo";
 import { useTheme } from "../../context/ThemeContext";
 import "./Auth.css";
 
@@ -7,9 +8,8 @@ const BARS = [38, 52, 44, 66, 58, 80, 72, 96];
 
 export function Logo() {
   return (
-    <Link to="/" className="logo">
-      <span className="logo-mark" />
-      Nexora
+    <Link to="/" className="logo" aria-label="FinEdgeAlgo home">
+      <BrandLogo className="h-20 w-auto" tone="teal-bg" />
     </Link>
   );
 }
@@ -31,7 +31,7 @@ export function ThemeToggle() {
   );
 }
 
-/** Form on the left, Nexora brand panel on the right (desktop only). */
+/** Form on the left, FinEdgeAlgo brand panel on the right (desktop only). */
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="auth-page">

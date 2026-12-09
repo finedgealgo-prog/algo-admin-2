@@ -14,6 +14,7 @@ import type { ApexOptions } from "apexcharts";
 import PageMeta from "../../components/common/PageMeta";
 import { useTheme } from "../../context/ThemeContext";
 import { authFetch } from "../../utils/authGuard";
+import DateInput from "../../components/ui/DateInput";
 
 const ALGO2_API_BASE = (
   (import.meta.env.VITE_ALGO2_API_BASE_URL as string) || "http://localhost:8010"
@@ -1164,9 +1165,9 @@ function DateFilter({ period, customRange, open, onOpenChange, onApply }: {
           <div className="grid grid-cols-2 gap-2">
             {([["From", from, setFrom], ["To", to, setTo]] as [string, string, (v: string) => void][]).map(([l, v, set]) => (
               <label key={l} className="text-[11.5px] font-semibold text-body">{l}
-                <input type="date" value={v} max={l === "From" ? to || undefined : undefined} min={l === "To" ? from || undefined : undefined}
-                  onChange={(e) => set(e.target.value)}
-                  className="mt-1 block h-9 w-full rounded-lg border border-border bg-card px-2 text-[13px] text-heading focus:border-primary focus:outline-none dark:[color-scheme:dark]" />
+                <DateInput value={v} max={l === "From" ? to || undefined : undefined} min={l === "To" ? from || undefined : undefined}
+                  onChange={set}
+                  className="mt-1 h-9 w-full rounded-lg border border-border bg-card px-2 text-[13px] text-heading focus:border-primary focus:outline-none" />
               </label>
             ))}
           </div>

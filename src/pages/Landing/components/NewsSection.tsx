@@ -11,7 +11,7 @@ export default function NewsSection() {
     <section className="section news alt-bg" id="news">
       <div className="container">
         <div className="section-head center">
-          <Reveal as="span" className="sub-title">
+          <Reveal as="span" className="eyebrow">
             Latest News
           </Reveal>
           <ScrollFill text="Insights From Our Experts" />

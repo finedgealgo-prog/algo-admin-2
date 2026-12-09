@@ -1,4 +1,4 @@
-/* Sign in / sign up pages, in the landing page's Nexora theme. Scoped under .auth-page
+/* Sign in / sign up pages, in the landing page theme. Scoped under .auth-page
    like .landing-page; keyframes carry an au- prefix so they can't clash with Tailwind's. */
 @import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Public+Sans:wght@400;500;600;700&display=swap");
 

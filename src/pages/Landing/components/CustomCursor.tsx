@@ -21,7 +21,7 @@ export default function CustomCursor({ onActiveChange }: { onActiveChange: (acti
     };
     const onLeave = () => onActiveChange(false);
     const onOver = (e: MouseEvent) => {
-      const hot = (e.target as Element).closest?.("a, button, .work-box");
+      const hot = (e.target as Element).closest?.("a, button, .case-card");
       ringRef.current?.classList.toggle("hover", !!hot);
     };
     const follow = () => {

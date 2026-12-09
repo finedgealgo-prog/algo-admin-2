@@ -5,7 +5,7 @@ import SignUpForm from "../../components/auth/SignUpForm";
 export default function SignUp() {
   return (
     <>
-      <PageMeta title="Sign Up | Nexora" description="Create your Nexora account." />
+      <PageMeta title="Sign Up | FinEdgeAlgo" description="Create your FinEdgeAlgo account." />
       <AuthLayout>
         <SignUpForm />
       </AuthLayout>

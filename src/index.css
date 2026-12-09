@@ -8,7 +8,7 @@
   --font-outfit: 'Inter', ui-sans-serif, system-ui, sans-serif;
 }
 
-/* ── Nexora app theme: the landing page's palette as Tailwind tokens (bg-primary,
+/* ── FinEdgeAlgo app theme: the landing page's palette as Tailwind tokens (bg-primary,
    text-heading, border-border, bg-surface-alt …) so every logged-in page shares it.
    Values flip under .dark, which ThemeContext puts on <html>. ───────────────── */
 :root {
@@ -85,8 +85,8 @@
 .topmenu-nav { display: none; min-width: 0; height: 100%; align-items: center; gap: 8px; }
 .topmenu-scroll { min-width: 0; flex: 1; height: 100%; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .topmenu-scroll::-webkit-scrollbar { display: none; }
-/* w-max + auto margins: centred like the landing menu when it fits, scrollable when it doesn't */
-.topmenu-links { display: flex; align-items: center; gap: 11px; width: max-content; height: 100%; margin: 0 auto; padding: 0 4px; }
+/* w-max: starts right after the logo (left-aligned), scrollable when it doesn't fit */
+.topmenu-links { display: flex; align-items: center; gap: 11px; width: max-content; height: 100%; padding: 0 4px; }
 .topmenu-links > div { height: 100%; display: flex; align-items: center; }
 .topmenu-link {
   position: relative; display: inline-flex; align-items: center; gap: 3px; padding: 20px 0; cursor: pointer; white-space: nowrap;
@@ -368,3 +368,34 @@
 }
 .nx-board::before { left: 5px; }
 .nx-board::after { right: 5px; }
+
+/* ── ApexCharts on dark (scanner pages, and any page that hard-codes chart text/grid colours).
+   Apex writes colours as SVG attributes, which CSS overrides; light mode is left as each page sets it. ── */
+.dark .apexcharts-text,
+.dark .apexcharts-xaxis-label,
+.dark .apexcharts-yaxis-label,
+.dark .apexcharts-datalabel-label { fill: var(--nx-body) !important; }
+.dark .apexcharts-title-text,
+.dark .apexcharts-datalabel-value { fill: var(--nx-heading) !important; }
+.dark .apexcharts-legend-text { color: var(--nx-body) !important; }
+.dark .apexcharts-gridline,
+.dark .apexcharts-grid-borders line,
+.dark .apexcharts-xaxis line,
+.dark .apexcharts-xaxis-tick,
+.dark .apexcharts-yaxis line { stroke: var(--nx-border) !important; }
+.dark .apexcharts-yaxis-annotations rect,
+.dark .apexcharts-xaxis-annotations rect,
+.dark .apexcharts-point-annotations rect { fill: var(--nx-surface-alt) !important; }
+.dark .apexcharts-yaxis-annotations text,
+.dark .apexcharts-xaxis-annotations text { fill: var(--nx-heading) !important; }
+.dark .apexcharts-tooltip.apexcharts-theme-light {
+  background: var(--nx-card) !important; border-color: var(--nx-border) !important; color: var(--nx-heading) !important;
+}
+.dark .apexcharts-tooltip.apexcharts-theme-light .apexcharts-tooltip-title {
+  background: var(--nx-surface-alt) !important; border-color: var(--nx-border) !important;
+}
+.dark .apexcharts-xaxistooltip,
+.dark .apexcharts-yaxistooltip { background: var(--nx-card) !important; border-color: var(--nx-border) !important; color: var(--nx-heading) !important; }
+.dark .apexcharts-menu { background: var(--nx-card) !important; border-color: var(--nx-border) !important; color: var(--nx-heading) !important; }
+.dark .apexcharts-menu-item:hover { background: var(--nx-surface-alt) !important; }
+.dark .apexcharts-toolbar svg { fill: var(--nx-muted) !important; }

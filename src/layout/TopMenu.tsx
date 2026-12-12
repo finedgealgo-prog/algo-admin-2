@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
-import { ChevronDown, ChevronLeft, ChevronRight, LogOut, X } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, LogOut, UserRound, X } from "lucide-react";
 import BrandLogo from "../components/common/BrandLogo";
 import { useScannerAccess } from "../utils/scannerAccess";
 import { useAppMenus } from "../utils/appMenus";
@@ -67,6 +67,14 @@ function UserMenu() {
             <p className="truncate font-heading text-sm font-semibold text-heading">{user?.name || "User"}</p>
             <p className="truncate text-xs text-muted">{user?.email || (user?.mobile && `+91 ${user.mobile}`)}</p>
           </div>
+          <Link
+            to="/profile"
+            onClick={() => setOpen(false)}
+            className="flex w-full items-center gap-2.5 px-4 py-3 text-sm font-medium text-body transition-colors hover:bg-surface-alt hover:text-primary"
+          >
+            <UserRound className="h-4 w-4" />
+            My Profile
+          </Link>
           <button
             type="button"
             onClick={() => {

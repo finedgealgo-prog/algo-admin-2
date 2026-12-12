@@ -19,6 +19,7 @@ const CryptoAlgotestAccounts = lazy(() => import("./pages/crypto/CryptoAlgotestA
 const Investors = lazy(() => import("./pages/Investors/Investors"));
 const ApiAccounts = lazy(() => import("./pages/Investors/ApiAccounts"));
 const InvestorHistory = lazy(() => import("./pages/Investors/InvestorHistory"));
+const ProfilePage = lazy(() => import("./pages/Profile/Profile"));
 const MenuManagement = lazy(() => import("./pages/Admin/MenuManagement"));
 const ScannerConfig = lazy(() => import("./pages/Investors/ScannerConfig"));
 const MyInvestment = lazy(() => import("./pages/Investors/MyInvestment"));
@@ -65,6 +66,7 @@ export default function App() {
             <Route path="/investors/history" element={<InvestorHistory />} />
             <Route path="/investors/scanner-config" element={<ScannerConfig />} />
             <Route path="/admin/menus" element={<MenuManagement />} />
+            <Route path="/profile" element={<ProfilePage />} />
             <Route path="/my-investment" element={<MyInvestment />} />
             {/* finEdge Scanner — ported from algo-admin, recoloured to the Nexora tokens */}
             <Route path="/scanner/eod-score" element={<EodScorePage />} />

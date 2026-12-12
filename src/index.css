@@ -486,3 +486,6 @@
 /* the copy that follows the cursor */
 .menu-item.menu-drag { background: var(--nx-card); border-radius: 12px; box-shadow: 0 18px 40px -14px rgba(1, 19, 22, 0.5); opacity: 0.97 !important; cursor: grabbing; outline: 1px solid rgb(var(--nx-primary-rgb) / 0.5); }
 .menu-item.menu-drag .menu-list { display: none; }
+
+/* Logged-in pages are 98% wide (AppLayout); drop the fixed max-width many pages put on their root so they fill it */
+.app-page-90 > * { max-width: none !important; }

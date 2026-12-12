@@ -1,7 +1,8 @@
 // CryptoManualSync.tsx
-// "Manual Sync" for sub-admins: after changing a strategy, re-backtest FinEdge, Old Strategies and
-// then CryptoX from the chosen date and replace the stored data. The page keeps showing the stored data until
-// this is run again (the nightly sync only adds new days).
+// "Manual Sync" for sub-admins: runs the same sync as the nightly job for FinEdge, Old Strategies and CryptoX —
+// the strategy list is read from the AlgoTest portfolio, then only the days that still need data are backtested.
+// "Re-read from" is optional: with a date, that span is also re-backtested and the stored trades in it are replaced
+// (use it after editing a strategy on AlgoTest).
 import { useEffect, useRef, useState } from "react";
 import { authFetch } from "../../utils/authGuard";
 
@@ -19,12 +20,11 @@ type SyncState = {
   results: Record<string, { ok: boolean; error: string }>;
 };
 
-const oneYearAgo = () => new Date(Date.now() - 365 * 86400000).toISOString().slice(0, 10);
 
 export default function CryptoManualSync({ onSynced }: { onSynced: () => void }) {
   // null until the API answers; it refuses (403) everyone but sub-admins, who never see this
   const [state, setState] = useState<SyncState | null>(null);
-  const [start, setStart] = useState(oneYearAgo);
+  const [start, setStart] = useState(""); // empty = the same sync as the nightly job
   const [error, setError] = useState("");
   const wasRunning = useRef(false);
 
@@ -58,13 +58,16 @@ export default function CryptoManualSync({ onSynced }: { onSynced: () => void })
   if (!state) return null;
 
   const run = async () => {
-    if (!window.confirm(`Re-run all backtests from ${start} to today and replace the stored data for these dates?`)) return;
+    const message = start
+      ? `Update the strategy lists and fill any missing days, and re-run the backtests from ${start} to today replacing the stored data for those dates?`
+      : "Update the strategy lists and fill any missing days (the same sync as the nightly job)?";
+    if (!window.confirm(message)) return;
     setError("");
     try {
       const r = await authFetch(SYNC_URL, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ start_date: start }),
+        body: JSON.stringify(start ? { start_date: start } : {}),
       });
       const body = await r.json().catch(() => null);
       if (!r.ok) throw new Error(body?.detail || `HTTP ${r.status}`);
@@ -79,7 +82,7 @@ export default function CryptoManualSync({ onSynced }: { onSynced: () => void })
   return (
     <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card px-4 py-3 font-body text-[13px] text-body">
       <label className="flex items-center gap-2 font-semibold text-heading">
-        Sync from
+        Re-read from <span className="font-normal text-muted">(optional)</span>
         <input
           type="date"
           value={start}
@@ -92,7 +95,7 @@ export default function CryptoManualSync({ onSynced }: { onSynced: () => void })
       <button
         type="button"
         onClick={run}
-        disabled={state.running || !start}
+        disabled={state.running}
         className="rounded-full bg-primary px-4 py-1.5 font-semibold text-white disabled:opacity-60"
       >
         {state.running ? "Syncing…" : "Manual Sync"}

@@ -217,7 +217,7 @@ const DEFAULT_FORM: FormState = {
   // default backtest window: the last 1 year
   start_date: oneYearAgoYmd(),
   end_date: todayYmd(),
-  regime_filter_status: true,
+  regime_filter_status: false,
   regime_filter: "supertrend_1_2_5",
   regime_indicator: "supertrend",
   regime_timeframe: "weekly",
@@ -225,7 +225,7 @@ const DEFAULT_FORM: FormState = {
   regime_filter_action: "go_cash",
   regime_filter_indexes: "nifty_500",
   benchmark_index: "nifty_500",
-  uncorrelated_asset_status: true,
+  uncorrelated_asset_status: false,
   uncorrelated_asset_type: "gold_bees",
   uncorrelated_asset_allocation: "100",
   score_model: "current",

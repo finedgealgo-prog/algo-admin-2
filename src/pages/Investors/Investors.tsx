@@ -137,7 +137,7 @@ export default function Investors() {
   return (
     <>
       <PageMeta title="Investors | FinEdgeAlgo" description="Investor logins and their PnL accounts" />
-      <div className="mx-auto w-full max-w-6xl font-body">
+      <div className="mx-auto w-full font-body">
         <div className="nx-fade-up mb-5 flex flex-wrap items-end justify-between gap-4">
           <div>
             <h1 className="font-heading text-2xl font-extrabold tracking-tight text-heading">Investors</h1>

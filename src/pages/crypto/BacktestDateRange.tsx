@@ -26,12 +26,11 @@ const PRESETS: { label: string; months: number | null }[] = [
   { label: "All", months: null },
 ];
 
-/** `months` back from `last` (inclusive window), clamped to `first`. */
+/** The same day `months` back from `last` (1Y from 12 Dec 2026 = 12 Dec 2025), clamped to `first`. */
 function monthsBack(last: string, months: number, first: string) {
   const d = new Date(`${last}T00:00:00Z`);
   if (!last || Number.isNaN(d.getTime())) return first; // no stored data yet
   d.setUTCMonth(d.getUTCMonth() - months);
-  d.setUTCDate(d.getUTCDate() + 1);
   const iso = d.toISOString().slice(0, 10);
   return iso < first ? first : iso;
 }
@@ -44,10 +43,10 @@ export default function BacktestDateRange({
   total,
   onRun,
 }: Props) {
-  // default: the whole stored range
-  const [from, setFrom] = useState(min);
+  // default: the last year (the 1Y preset), up to the last stored day
+  const [from, setFrom] = useState(() => (min && max ? monthsBack(max, 12, min) : ""));
   const [to, setTo] = useState(max);
-  useEffect(() => setFrom((f) => f || min), [min]);
+  useEffect(() => setFrom((f) => f || (min && max ? monthsBack(max, 12, min) : "")), [min, max]);
   useEffect(() => setTo((t) => t || max), [max]);
 
   const valid = !!from && !!to && from <= to && from >= min && to <= max;

@@ -84,6 +84,8 @@ type StoredResponse = RawResponse & {
   config?: PortfolioConfig;
   first_date?: string | null;
   last_date?: string | null;
+  /** the day the last sync covered — can be later than last_date (AlgoTest had no trades after it) */
+  synced_date?: string | null;
   start_date?: string | null;
   end_date?: string | null;
   // false for everyone except sub-admins/admins: names arrive masked and only
@@ -677,7 +679,8 @@ export default function CryptoBacktest({ embedded, source = "own", hideTitle = f
         const config: PortfolioConfig = data.config || { name: "", items: [] };
         setDataRange({
           first: data.first_date || "",
-          last: data.last_date || "",
+          // the range ends on the synced day (today), not on the last day that happened to have trades
+          last: data.synced_date && data.last_date && data.synced_date > data.last_date ? data.synced_date : data.last_date || "",
         });
         if (query)
           setShown({

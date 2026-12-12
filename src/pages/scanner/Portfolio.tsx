@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { authFetch } from "../../utils/authGuard";
 import { useNavigate } from "react-router";
+import { Briefcase, Layers, LineChart, RefreshCw, TrendingDown, TrendingUp, Wallet } from "lucide-react";
 import PageBreadcrumb from "../../components/common/PageBreadCrumb";
 import PageMeta from "../../components/common/PageMeta";
 import StatusToast, { type ToastMessage } from "../../components/common/StatusToast";
+import PortfolioTrendPopup from "../../components/scanner/PortfolioTrendPopup";
+import PortfolioTreeNav from "../../components/scanner/PortfolioTreeNav";
 
 const SIGMA_API_BASE = ((import.meta.env.VITE_SCANNER_API_BASE_URL as string) || (import.meta.env.VITE_SIGMA_API_BASE_URL as string) || "http://localhost:8000/scanner");
 const REFRESH_OPTIONS = [
+  { value: 3, label: "3 Sec" },
+  { value: 5, label: "5 Sec" },
+  { value: 10, label: "10 Sec" },
   { value: 20, label: "20 Sec" },
   { value: 30, label: "30 Sec" },
   { value: 60, label: "60 Sec" },
@@ -31,9 +38,12 @@ type PortfolioSummary = {
 type PortfolioOption = {
   _id: string;
   name: string;
+  parent_id: string;
 };
 
 const PORTFOLIO_PAGE_SIZE = 15;
+const UP_TEXT = "text-green-600 dark:text-green-400";
+const DOWN_TEXT = "text-red-500 dark:text-red-400";
 
 type PortfolioSummaryPage = {
   items: PortfolioSummary[];
@@ -52,7 +62,7 @@ async function fetchPortfolioSummaryPage(
   params.set("skip", String(Math.max(0, skip)));
   params.set("limit", String(Math.max(1, limit)));
 
-  const response = await fetch(`${SIGMA_API_BASE}/portfolio_summary?${params.toString()}`);
+  const response = await authFetch(`${SIGMA_API_BASE}/portfolio_summary?${params.toString()}`);
   const json = await response.json().catch(() => ({}));
   if (!response.ok) {
     throw new Error((json && (json.detail || json.message)) || "Unable to load portfolios.");
@@ -161,11 +171,13 @@ export default function ScannerPortfolioPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState<ToastMessage | null>(null);
-  const [refreshSeconds, setRefreshSeconds] = useState(20);
-  const [countdown, setCountdown] = useState(20);
+  const [refreshSeconds, setRefreshSeconds] = useState(5);
+  const [countdown, setCountdown] = useState(5);
   const [currentDate, setCurrentDate] = useState(() => new Date());
   const [confirmDelete, setConfirmDelete] = useState<PortfolioSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [trendView, setTrendView] = useState<PortfolioSummary | null>(null);
+  const closeTrendView = useCallback(() => setTrendView(null), []);
   const [totalCount, setTotalCount] = useState<number | null>(null);
   const [hasMore, setHasMore] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -289,7 +301,7 @@ export default function ScannerPortfolioPage() {
 
     const loadPortfolioOptions = async () => {
       try {
-        const response = await fetch(`${SIGMA_API_BASE}/get_portfolio`);
+        const response = await authFetch(`${SIGMA_API_BASE}/get_portfolio`);
         const json = await response.json().catch(() => []);
         if (!response.ok) {
           throw new Error((json && (json.detail || json.message)) || "Unable to load portfolio options.");
@@ -300,6 +312,7 @@ export default function ScannerPortfolioPage() {
           items.map((item) => ({
             _id: String(item?._id ?? "").trim(),
             name: String(item?.name ?? "").trim(),
+            parent_id: String(item?.parent_id ?? "").trim(),
           })).filter((item) => item._id && item.name),
         );
       } catch {
@@ -334,7 +347,7 @@ export default function ScannerPortfolioPage() {
     if (!confirmDelete?.portfolio_id) return;
     setDeleting(true);
     try {
-      const response = await fetch(`${SIGMA_API_BASE}/portfolio/${confirmDelete.portfolio_id}`, { method: "DELETE" });
+      const response = await authFetch(`${SIGMA_API_BASE}/portfolio/${confirmDelete.portfolio_id}`, { method: "DELETE" });
       if (!response.ok) {
         const json = await response.json().catch(() => ({}));
         throw new Error(json?.detail || json?.message || "Delete failed.");
@@ -356,229 +369,247 @@ export default function ScannerPortfolioPage() {
       <PageMeta title="Scanner Portfolio" description="Sigma scanner portfolio summary" />
       <div className="scanner-portfolio-page">
         <style>{scopeCss(PORTFOLIO_PAGE_CSS, ".scanner-portfolio-page")}</style>
-        <PageBreadcrumb pageTitle="Portfolio" />
+        <PageBreadcrumb pageTitle="Portfolio">
+          <span className="scanner-portfolio-now">{formatDateTime(currentDate)}</span>
+          <span className="scanner-portfolio-countdown">Update in 00:{String(countdown).padStart(2, "0")}</span>
+          <select
+            className="scanner-portfolio-refresh-select"
+            value={refreshSeconds}
+            onChange={(event) => {
+              const nextValue = Number(event.target.value) || 5;
+              setRefreshSeconds(nextValue);
+              setCountdown(nextValue);
+            }}
+          >
+            {REFRESH_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="scanner-portfolio-refresh"
+            onClick={async () => {
+              setCountdown(refreshSeconds);
+              if (!portfolios.length) setLoading(true);
+              setError("");
+              try {
+                await reloadVisiblePortfolios();
+              } catch (refreshError) {
+                setError(refreshError instanceof Error ? refreshError.message : "Unable to load portfolios.");
+              } finally {
+                setLoading(false);
+              }
+            }}
+            disabled={loading}
+            title="Refresh now"
+            aria-label="Refresh now"
+          >
+            <RefreshCw size={17} className={loading ? "sp-spin" : ""} aria-hidden="true" />
+          </button>
+        </PageBreadcrumb>
 
         <div className="scanner-portfolio-shell">
-          <div className="scanner-portfolio-title-bar">
-            <div>
-              <span className="scanner-portfolio-title">Portfolio</span>
-              <div className="scanner-portfolio-refresh-bar">
-                <span className="scanner-portfolio-now">{formatDateTime(currentDate)}</span>
-                <span className="scanner-portfolio-countdown">Update in 00:{String(countdown).padStart(2, "0")}</span>
-                <select
-                  className="scanner-portfolio-refresh-select scanner-portfolio-filter-select"
-                  value={selectedPortfolioId}
-                  onChange={(event) => setSelectedPortfolioId(event.target.value)}
-                >
-                  <option value="all">All Portfolios</option>
-                  {portfolioOptions.map((option) => (
-                    <option key={option._id} value={option._id}>
-                      {option.name}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  className="scanner-portfolio-refresh-select"
-                  value={refreshSeconds}
-                  onChange={(event) => {
-                    const nextValue = Number(event.target.value) || 20;
-                    setRefreshSeconds(nextValue);
-                    setCountdown(nextValue);
-                  }}
-                >
-                  {REFRESH_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-            <button
-              type="button"
-              className="scanner-portfolio-refresh"
-              onClick={async () => {
-                setCountdown(refreshSeconds);
-                if (!portfolios.length) setLoading(true);
-                setError("");
-                try {
-                  await reloadVisiblePortfolios();
-                } catch (refreshError) {
-                  setError(refreshError instanceof Error ? refreshError.message : "Unable to load portfolios.");
-                } finally {
-                  setLoading(false);
-                }
-              }}
-              disabled={loading}
-            >
-              Refresh
-            </button>
-          </div>
+          <div className="sp-layout">
+            <aside className="sp-sidebar">
+              <PortfolioTreeNav
+                portfolios={portfolioOptions.map((o) => ({ value: o._id, label: o.name, parentId: o.parent_id }))}
+                selected={selectedPortfolioId}
+                onSelect={setSelectedPortfolioId}
+              />
+            </aside>
+            <div className="sp-content">
+              <section className="nx-stagger grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                {[
+                  { label: "Total Portfolios", value: formatNumber(totalCount ?? portfolios.length), icon: Layers, tone: "text-heading" },
+                  { label: "Total Investment", value: formatCurrency(loadedTotals.investment), icon: Wallet, tone: "text-heading" },
+                  { label: "Current Value", value: formatCurrency(loadedTotals.current), icon: Briefcase, tone: "text-heading" },
+                  {
+                    label: "Net Returns",
+                    value: formatCurrency(loadedTotals.returns),
+                    icon: loadedTotals.returns >= 0 ? TrendingUp : TrendingDown,
+                    tone: loadedTotals.returns >= 0 ? UP_TEXT : DOWN_TEXT,
+                    sub: loadedTotals.investment > 0 ? `${((loadedTotals.returns / loadedTotals.investment) * 100).toFixed(2)}%` : undefined,
+                  },
+                ].map((k) => (
+                  <div key={k.label} className="nx-stat-card rounded-xl border border-border bg-card px-4 py-3 shadow-[0_1px_2px_rgba(16,24,40,0.05)]">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="truncate text-[11.5px] font-semibold uppercase tracking-wide text-muted">{k.label}</div>
+                      <k.icon className="size-[15px] shrink-0 text-muted" aria-hidden="true" />
+                    </div>
+                    <div className="mt-1 flex items-baseline justify-between gap-2">
+                      <span className={`font-heading text-[20px] font-bold leading-tight tabular-nums ${k.tone}`}>{k.value}</span>
+                      {k.sub ? <span className="text-[11px] text-muted">{k.sub}</span> : null}
+                    </div>
+                  </div>
+                ))}
+              </section>
 
-          <section className="scanner-portfolio-stats">
-            <article className="scanner-portfolio-stat-card">
-              <span>Total Portfolios</span>
-              <strong>{formatNumber(totalCount ?? portfolios.length)}</strong>
-            </article>
-            <article className="scanner-portfolio-stat-card">
-              <span>Total Investment</span>
-              <strong>{formatCurrency(loadedTotals.investment)}</strong>
-            </article>
-            <article className="scanner-portfolio-stat-card">
-              <span>Current Value</span>
-              <strong>{formatCurrency(loadedTotals.current)}</strong>
-            </article>
-            <article className="scanner-portfolio-stat-card">
-              <span>Net Returns</span>
-              <strong className={loadedTotals.returns >= 0 ? "positive" : "negative"}>
-                {formatCurrency(loadedTotals.returns)}
-              </strong>
-            </article>
-          </section>
+              <StatusToast toast={notice} onClose={() => setNotice(null)} />
+              {trendView ? (
+                <PortfolioTrendPopup
+                  title={trendView.strategy_name || trendView.portfolio_name || "Portfolio"}
+                  url={`${SIGMA_API_BASE}/portfolioTrend/${encodeURIComponent(String(trendView.portfolio_id ?? ""))}`}
+                  liveUrl={`${SIGMA_API_BASE}/live_prices/${trendView.combained_portfilio ? "combained_strategy" : "strategy"}/${encodeURIComponent(String(trendView.portfolio_id ?? ""))}`}
+                  onOpenFull={() => openPortfolio(trendView)}
+                  onClose={closeTrendView}
+                />
+              ) : null}
+              {error ? <div className="scanner-portfolio-error">{error}</div> : null}
 
-          <StatusToast toast={notice} onClose={() => setNotice(null)} />
-          {error ? <div className="scanner-portfolio-error">{error}</div> : null}
-
-          {confirmDelete ? (
-            <div className="sp-confirm-overlay" role="dialog" aria-modal="true">
-              <div className="sp-confirm-box">
-                <h3 className="sp-confirm-title">Delete Portfolio</h3>
-                <p className="sp-confirm-msg">
-                  <strong>{confirmDelete.portfolio_name || "This portfolio"}</strong> permanently delete ஆகும். Undo முடியாது.
-                </p>
-                <div className="sp-confirm-actions">
-                  <button
-                    type="button"
-                    className="sp-confirm-cancel"
-                    onClick={() => setConfirmDelete(null)}
-                    disabled={deleting}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    className="sp-confirm-delete"
-                    onClick={handleConfirmDelete}
-                    disabled={deleting}
-                  >
-                    {deleting ? "Deleting…" : "Delete"}
-                  </button>
+              {confirmDelete ? (
+                <div className="sp-confirm-overlay" role="dialog" aria-modal="true">
+                  <div className="sp-confirm-box">
+                    <h3 className="sp-confirm-title">Delete Portfolio</h3>
+                    <p className="sp-confirm-msg">
+                      <strong>{confirmDelete.portfolio_name || "This portfolio"}</strong> permanently delete ஆகும். Undo முடியாது.
+                    </p>
+                    <div className="sp-confirm-actions">
+                      <button
+                        type="button"
+                        className="sp-confirm-cancel"
+                        onClick={() => setConfirmDelete(null)}
+                        disabled={deleting}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        className="sp-confirm-delete"
+                        onClick={handleConfirmDelete}
+                        disabled={deleting}
+                      >
+                        {deleting ? "Deleting…" : "Delete"}
+                      </button>
+                    </div>
+                  </div>
                 </div>
-              </div>
-            </div>
-          ) : null}
+              ) : null}
 
-          {loading ? (
-            <div className="scanner-portfolio-loading">
-              <Spinner />
-              <p>Loading portfolios…</p>
-            </div>
-          ) : portfolios.length === 0 ? (
-            <div className="scanner-portfolio-empty">
-              <h3>No portfolios found</h3>
-              <p>Selected portfolio-ku related strategies inga display aagum.</p>
-            </div>
-          ) : (
-            <div className="scanner-portfolio-grid">
-              {portfolios.map((item, index) => {
-                const returns = Number(item.returns) || 0;
-                const positive = returns >= 0;
-
-                return (
-                  <article key={`${item.portfolio_id || item.portfolio_name || "portfolio"}-${index}`} className="scanner-portfolio-card">
-                    <div className="scanner-portfolio-card-top">
-                      <div className="scanner-portfolio-card-header">
-                        <div className="scanner-portfolio-title-wrap">
-                          <h2>{item.strategy_name || item.portfolio_name || "Untitled Portfolio"}</h2>
-                        </div>
-                        {item.is_live === false ? <span className="scanner-portfolio-status-badge">Virtual</span> : null}
-                      </div>
-                    </div>
-
-                    <div className="scanner-portfolio-card-body">
-                      <div className="scanner-portfolio-pair scanner-portfolio-pair-head">
-                        <div>
-                          <span>Investment</span>
-                        </div>
-                        <div className="align-right">
-                          <span>Current Value</span>
-                        </div>
-                      </div>
-                      <div className="scanner-portfolio-pair scanner-portfolio-pair-values">
-                        <div>
-                          <strong>{formatCurrency(item.investment_value)}</strong>
-                        </div>
-                        <div className="align-right">
-                          <strong>{formatCurrency(item.current_value)}</strong>
-                        </div>
-                      </div>
-
-                      <div className="scanner-portfolio-divider" />
-
-                      <div className="scanner-portfolio-pair scanner-portfolio-pair-head">
-                        <div>
-                          <span>Returns</span>
-                        </div>
-                        <div className="align-right">
-                          <span>Holdings</span>
-                        </div>
-                      </div>
-                      <div className="scanner-portfolio-pair scanner-portfolio-metrics">
-                        <div>
-                          <strong className={positive ? "positive" : "negative"}>
-                            <span className="scanner-portfolio-return-icon">
-                              <ArrowIcon positive={positive} />
-                            </span>
-                            {formatCurrency(returns)}
-                            <em>({(Number(item.return_pct) || 0).toFixed(2)}%)</em>
-                          </strong>
-                        </div>
-                        <div className="align-right">
-                          <strong>{formatNumber(item.holdings)}</strong>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="scanner-portfolio-cta-wrap">
-                      <button
-                        type="button"
-                        className="scanner-portfolio-backtest-action icon-btn"
-                        aria-label={`Open backtest for ${item.portfolio_name || "portfolio"}`}
-                        onClick={() => openBacktest(item)}
-                      >
-                        <EyeIcon />
-                      </button>
-                      <button type="button" className="view-btn view-btn-full" onClick={() => openPortfolio(item)}>
-                        View Portfolio
-                        <span aria-hidden="true">→</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="scanner-portfolio-delete-action"
-                        aria-label={`Delete ${item.portfolio_name || "portfolio"}`}
-                        onClick={() => deletePortfolio(item)}
-                      >
-                        <DeleteIcon />
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          )}
-
-          {!loading && portfolios.length > 0 ? (
-            <div ref={sentinelRef} className="scanner-portfolio-load-more">
-              {loadingMore ? (
-                <>
+              {loading ? (
+                <div className="scanner-portfolio-loading">
                   <Spinner />
-                  <span>Loading more…</span>
-                </>
-              ) : hasMore ? null : (
-                <span>All portfolios loaded.</span>
+                  <p>Loading portfolios…</p>
+                </div>
+              ) : portfolios.length === 0 ? (
+                <div className="scanner-portfolio-empty">
+                  <h3>No portfolios found</h3>
+                  <p>Selected portfolio-la irukura strategies inga display aagum.</p>
+                </div>
+              ) : (
+                <div className="scanner-portfolio-grid">
+                  {portfolios.map((item, index) => {
+                    const returns = Number(item.returns) || 0;
+                    const positive = returns >= 0;
+
+                    return (
+                      <article key={`${item.portfolio_id || item.portfolio_name || "portfolio"}-${index}`} className="scanner-portfolio-card">
+                        <div className="scanner-portfolio-card-top">
+                          <div className="scanner-portfolio-card-header">
+                            <div className="scanner-portfolio-title-wrap">
+                              <h2 title={item.strategy_name || item.portfolio_name || "Untitled Portfolio"}>{item.strategy_name || item.portfolio_name || "Untitled Portfolio"}</h2>
+                            </div>
+                            {item.is_live === false ? <span className="scanner-portfolio-status-badge">Virtual</span> : null}
+                          </div>
+                        </div>
+
+                        <div className="scanner-portfolio-card-body">
+                          <div className="scanner-portfolio-pair scanner-portfolio-pair-head">
+                            <div>
+                              <span>Investment</span>
+                            </div>
+                            <div className="align-right">
+                              <span>Current Value</span>
+                            </div>
+                          </div>
+                          <div className="scanner-portfolio-pair scanner-portfolio-pair-values">
+                            <div>
+                              <strong>{formatCurrency(item.investment_value)}</strong>
+                            </div>
+                            <div className="align-right">
+                              <strong>{formatCurrency(item.current_value)}</strong>
+                            </div>
+                          </div>
+
+                          <div className="scanner-portfolio-divider" />
+
+                          <div className="scanner-portfolio-pair scanner-portfolio-pair-head">
+                            <div>
+                              <span>Returns</span>
+                            </div>
+                            <div className="align-right">
+                              <span>Holdings</span>
+                            </div>
+                          </div>
+                          <div className="scanner-portfolio-pair scanner-portfolio-metrics">
+                            <div>
+                              <strong className={positive ? "positive" : "negative"}>
+                                <span className="scanner-portfolio-return-icon">
+                                  <ArrowIcon positive={positive} />
+                                </span>
+                                {formatCurrency(returns)}
+                                <em>({(Number(item.return_pct) || 0).toFixed(2)}%)</em>
+                              </strong>
+                            </div>
+                            <div className="align-right">
+                              <strong className="sp-holdings-badge">{formatNumber(item.holdings)}</strong>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="scanner-portfolio-cta-wrap">
+                          <button
+                            type="button"
+                            className="scanner-portfolio-backtest-action icon-btn"
+                            aria-label={`Open backtest for ${item.portfolio_name || "portfolio"}`}
+                            title="Backtest"
+                            onClick={() => openBacktest(item)}
+                          >
+                            <EyeIcon />
+                          </button>
+                          <button
+                            type="button"
+                            className="scanner-portfolio-backtest-action"
+                            aria-label={`Portfolio trend of ${item.portfolio_name || "portfolio"}`}
+                            title="Portfolio trend"
+                            onClick={() => setTrendView(item)}
+                          >
+                            <LineChart size={20} aria-hidden="true" />
+                          </button>
+                          <button type="button" className="view-btn view-btn-full" onClick={() => openPortfolio(item)}>
+                            View Portfolio
+                            <span aria-hidden="true">→</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="scanner-portfolio-delete-action"
+                            aria-label={`Delete ${item.portfolio_name || "portfolio"}`}
+                            onClick={() => deletePortfolio(item)}
+                          >
+                            <DeleteIcon />
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
               )}
+
+              {!loading && portfolios.length > 0 ? (
+                <div ref={sentinelRef} className="scanner-portfolio-load-more">
+                  {loadingMore ? (
+                    <>
+                      <Spinner />
+                      <span>Loading more…</span>
+                    </>
+                  ) : hasMore ? null : (
+                    <span>All portfolios loaded.</span>
+                  )}
+                </div>
+              ) : null}
             </div>
-          ) : null}
+          </div>
         </div>
       </div>
     </>
@@ -681,32 +712,6 @@ const PORTFOLIO_PAGE_CSS = `
   padding: 4px 0 12px;
 }
 
-.scanner-portfolio-title-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 16px 18px;
-  border: 1px solid rgb(var(--nx-primary-rgb) / 0.45);
-  background: var(--nx-card);
-  border-radius: 14px;
-  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
-}
-
-.scanner-portfolio-title {
-  font-size: 20px;
-  font-weight: 700;
-  color: var(--nx-heading);
-}
-
-.scanner-portfolio-refresh-bar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-top: 8px;
-}
-
 .scanner-portfolio-now {
   font-size: 13px;
   color: var(--nx-body);
@@ -714,17 +719,17 @@ const PORTFOLIO_PAGE_CSS = `
 
 .scanner-portfolio-countdown {
   font-size: 13px;
-  color: var(--nx-heading);
+  color: var(--nx-primary);
   font-weight: 600;
-  border: 1px solid rgb(var(--nx-primary-rgb) / 0.45);
-  border-radius: 7px;
-  background: var(--nx-surface);
-  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: rgb(var(--nx-primary-rgb) / 0.10);
+  padding: 6px 12px;
 }
 
 .scanner-portfolio-refresh-select {
-  border: 1px solid rgb(var(--nx-primary-rgb) / 0.45);
-  border-radius: 7px;
+  border: 1px solid var(--nx-border);
+  border-radius: 8px;
   padding: 8px 12px;
   font-size: 13px;
   color: var(--nx-heading);
@@ -732,20 +737,51 @@ const PORTFOLIO_PAGE_CSS = `
   outline: none;
 }
 
+.sp-layout {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+
+.sp-sidebar {
+  position: sticky;
+  top: 16px;
+}
+
+.sp-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+/* round refresh icon; it turns on hover and spins while loading */
 .scanner-portfolio-refresh {
-  border: 1px solid rgb(var(--nx-primary-rgb) / 0.45);
-  border-radius: 7px;
-  padding: 10px 16px;
-  background: var(--nx-primary);
-  color: #fff;
-  font-size: 13px;
-  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: 1px solid var(--nx-border);
+  background: var(--nx-card);
+  color: var(--nx-primary);
   cursor: pointer;
-  transition: background 0.18s ease, opacity 0.18s ease;
+  transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+
+.scanner-portfolio-refresh svg {
+  transition: transform 0.35s ease;
 }
 
 .scanner-portfolio-refresh:hover:not(:disabled) {
   background: var(--nx-primary);
+  border-color: var(--nx-primary);
+  color: #fff;
+}
+
+.scanner-portfolio-refresh:hover:not(:disabled) svg {
+  transform: rotate(180deg);
 }
 
 .scanner-portfolio-refresh:disabled {
@@ -753,10 +789,8 @@ const PORTFOLIO_PAGE_CSS = `
   cursor: wait;
 }
 
-.scanner-portfolio-stats {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px;
+.sp-spin {
+  animation: scanner-portfolio-spin 0.9s linear infinite;
 }
 
 .scanner-portfolio-load-more {
@@ -774,29 +808,6 @@ const PORTFOLIO_PAGE_CSS = `
   height: 20px;
   border-width: 3px;
   margin-bottom: 0;
-}
-
-.scanner-portfolio-stat-card {
-  padding: 18px 20px;
-  border-radius: 14px;
-  background: var(--nx-card);
-  border: 1px solid rgb(var(--nx-primary-rgb) / 0.45);
-  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
-}
-
-.scanner-portfolio-stat-card span {
-  display: block;
-  margin-bottom: 8px;
-  font-size: 12px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--nx-body);
-}
-
-.scanner-portfolio-stat-card strong {
-  font-size: 22px;
-  color: var(--nx-heading);
 }
 
 .scanner-portfolio-notice,
@@ -858,9 +869,11 @@ const PORTFOLIO_PAGE_CSS = `
   }
 }
 
+/* as many cards per row as fit at a readable width: the count follows the space the cards really have
+   (the sidebar included), not the screen width, so a card is never squeezed until its text overlaps */
 .scanner-portfolio-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
   gap: 18px;
 }
 
@@ -872,8 +885,8 @@ const PORTFOLIO_PAGE_CSS = `
   padding: 0;
   border-radius: 14px;
   background: var(--nx-card);
-  border: 1px solid rgb(var(--nx-primary-rgb) / 0.45);
-  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
+  border: 1px solid var(--nx-border);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
   transition: transform 0.22s ease, box-shadow 0.22s ease, border-color 0.22s ease;
 }
 
@@ -882,15 +895,15 @@ const PORTFOLIO_PAGE_CSS = `
 }
 
 .scanner-portfolio-card:hover {
-  transform: translateY(-2px);
-  border-color: rgb(var(--nx-primary-rgb) / 0.45);
-  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.1);
+  transform: translateY(-3px);
+  border-color: rgb(var(--nx-primary-rgb) / 0.55);
+  box-shadow: 0 16px 30px -18px rgb(var(--nx-primary-rgb) / 0.6);
 }
 
 .scanner-portfolio-card-top {
   padding: 14px 18px;
   border-bottom: 1px solid var(--nx-border);
-  background: var(--nx-surface);
+  background: linear-gradient(90deg, rgb(var(--nx-primary-rgb) / 0.12), rgb(var(--nx-primary-rgb) / 0.02));
 }
 
 .scanner-portfolio-card-header,
@@ -921,12 +934,14 @@ const PORTFOLIO_PAGE_CSS = `
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 0;
+  padding: 3px 9px;
   color: #dc2626;
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.02em;
   white-space: nowrap;
+  border-radius: 999px;
+  background: rgb(220 38 38 / 0.10);
 }
 
 .scanner-portfolio-status-badge::before {
@@ -999,10 +1014,17 @@ const PORTFOLIO_PAGE_CSS = `
   margin-top: 0;
 }
 
+.scanner-portfolio-pair > div {
+  min-width: 0;
+}
+
 .scanner-portfolio-pair strong {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   margin-top: 8px;
   font-size: 17px;
   line-height: 1.2;
@@ -1019,6 +1041,33 @@ const PORTFOLIO_PAGE_CSS = `
   font-style: normal;
   font-size: 12px;
   font-weight: 700;
+}
+
+/* small label style, and Holdings as a badge */
+.scanner-portfolio-pair-head span {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.scanner-portfolio-metrics {
+  align-items: center;
+}
+
+.scanner-portfolio-metrics > .align-right {
+  flex-shrink: 0;
+}
+
+.scanner-portfolio-metrics strong.sp-holdings-badge {
+  justify-content: center;
+  min-width: 36px;
+  padding: 3px 11px;
+  border-radius: 999px;
+  border: 1px solid rgb(var(--nx-primary-rgb) / 0.35);
+  background: rgb(var(--nx-primary-rgb) / 0.10);
+  color: var(--nx-primary);
+  font-size: 13px;
 }
 
 .align-right {
@@ -1050,6 +1099,10 @@ const PORTFOLIO_PAGE_CSS = `
 .scanner-portfolio-delete-action {
   cursor: pointer;
   transition: transform 0.18s ease, opacity 0.18s ease, background 0.18s ease, border-color 0.18s ease;
+  width: 42px;
+  border-radius: 8px;
+  background: rgb(239 68 68 / 0.08);
+  border: 1px solid rgb(239 68 68 / 0.20);
 }
 
 .view-btn {
@@ -1070,7 +1123,19 @@ const PORTFOLIO_PAGE_CSS = `
   padding: 18px;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
+}
+
+/* the three icon buttons keep their size; the wide button gives way, never the other way round */
+.scanner-portfolio-cta-wrap > button {
+  flex-shrink: 0;
+}
+
+.scanner-portfolio-cta-wrap > .view-btn-full {
+  flex-shrink: 1;
+  min-width: 0;
+  padding-inline: 10px;
+  white-space: nowrap;
 }
 
 .view-btn-full {
@@ -1100,10 +1165,10 @@ const PORTFOLIO_PAGE_CSS = `
   justify-content: center;
   width: 42px;
   height: 42px;
-  border-radius: 7px;
-  background: var(--nx-surface);
+  border-radius: 8px;
+  background: rgb(var(--nx-primary-rgb) / 0.08);
   color: var(--nx-primary);
-  border: 1px solid rgb(var(--nx-primary-rgb) / 0.45);
+  border: 1px solid var(--nx-border);
 }
 
 .scanner-portfolio-backtest-action:hover {
@@ -1122,8 +1187,8 @@ const PORTFOLIO_PAGE_CSS = `
 }
 
 .scanner-portfolio-delete-action svg {
-  width: 29px;
-  height: 35px;
+  width: 20px;
+  height: 20px;
 }
 
 .view-btn:hover {
@@ -1135,54 +1200,28 @@ const PORTFOLIO_PAGE_CSS = `
   background: var(--nx-card);
 }
 
-@media (max-width: 1500px) {
-  .scanner-portfolio-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+@media (max-width: 1000px) {
+  .sp-layout {
+    grid-template-columns: minmax(0, 1fr);
   }
-}
 
-@media (max-width: 1360px) {
-  .scanner-portfolio-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 1200px) {
-  .scanner-portfolio-stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .sp-sidebar {
+    position: static;
   }
 }
 
 @media (max-width: 768px) {
-  .scanner-portfolio-title-bar,
   .scanner-portfolio-card-header,
   .scanner-portfolio-pair {
     flex-direction: column;
-  }
-
-  .scanner-portfolio-refresh-bar {
-    margin-top: 10px;
-  }
-
-  .scanner-portfolio-stats {
-    grid-template-columns: 1fr;
   }
 
   .scanner-portfolio-cta-wrap {
     flex-direction: row;
   }
 
-  .scanner-portfolio-grid {
-    grid-template-columns: 1fr;
-  }
-
   .align-right {
     text-align: left;
-  }
-
-  .scanner-portfolio-refresh {
-    width: 100%;
-    justify-content: center;
   }
 
   .view-btn {

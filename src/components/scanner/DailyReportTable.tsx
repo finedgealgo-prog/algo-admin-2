@@ -81,8 +81,6 @@ const UP = "text-green-600 dark:text-green-400";
 const DOWN = "text-red-500 dark:text-red-400";
 const PAGE_SIZES = [10, 25, 50, 100];
 
-const inr = (v: number, signed = false) =>
-  `${signed && v > 0 ? "+" : v < 0 ? "−" : ""}₹${Math.abs(v).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const pctTxt = (v: number) => `${Math.abs(v).toFixed(2)}%`;
 const points = (v: number) => v.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const niceDate = (iso: string) => {
@@ -124,13 +122,21 @@ const columnsFor = (benchmark: string, period: Period): { key: SortKey; label: s
   { key: "index_change", label: `${benchmark} Change`, align: "right", hint: "Move from the previous period's close (points, %)" },
 ];
 
-export default function DailyReportTable({ rows: dailyRows, title = "Local Daily Report", benchmark = "Nifty 500" }: {
+export default function DailyReportTable({ rows: dailyRows, title = "Local Daily Report", benchmark = "Nifty 500", symbol = "₹", hideIndex = false, caption, valueLabel = "Portfolio Value" }: {
   rows: DailyReportRow[];
   title?: string;
   benchmark?: string;
+  /** currency symbol for the amount columns */
+  symbol?: string;
+  /** hide the index columns (reports with no benchmark) */
+  hideIndex?: boolean;
+  caption?: string;
+  valueLabel?: string;
 }) {
+  const inr = (v: number, signed = false) =>
+    `${signed && v > 0 ? "+" : v < 0 ? "−" : ""}${symbol}${Math.abs(v).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const [period, setPeriod] = useState<Period>("daily");
-  const COLUMNS = useMemo(() => columnsFor(benchmark, period), [benchmark, period]);
+  const COLUMNS = useMemo(() => columnsFor(benchmark, period).map((c) => (c.key === "portfolio_value" ? { ...c, label: valueLabel } : c)).filter((c) => !(hideIndex && (c.key === "index_level" || c.key === "index_change"))), [benchmark, period, valueLabel, hideIndex]);
   const word = PERIOD_WORD[period].many;
   const rows = useMemo(() => rollUp(dailyRows, period), [dailyRows, period]);
   const [sort, setSort] = useState<{ key: SortKey; dir: "asc" | "desc" }>({ key: "date", dir: "desc" });
@@ -239,7 +245,7 @@ export default function DailyReportTable({ rows: dailyRows, title = "Local Daily
       <ScannerSectionHead
         icon={<TableProperties className="size-[18px]" aria-hidden="true" />}
         title={title}
-        caption={`${period === "daily" ? "Day-by-day" : period === "weekly" ? "Week-by-week" : "Month-by-month"} strategy vs ${benchmark} · ${traded.length} ${period === "daily" ? "trading days" : word}`}
+        caption={`${period === "daily" ? "Day-by-day" : period === "weekly" ? "Week-by-week" : "Month-by-month"} ${caption ?? `strategy vs ${benchmark}`} · ${traded.length} ${period === "daily" ? "trading days" : word}`}
         right={
           traded.length ? (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px] text-muted">
@@ -358,6 +364,8 @@ export default function DailyReportTable({ rows: dailyRows, title = "Local Daily
                       <td className={`border-b border-border/60 px-3 py-2.5 text-right font-heading font-bold tabular-nums ${m.daily_roi > 0 ? UP : m.daily_roi < 0 ? DOWN : "text-muted"}`} title="Month ROI (same as the Monthly tab)">
                         {m.daily_roi === 0 ? "—" : <><span className="mr-0.5 text-[9px]" aria-hidden="true">{m.daily_roi > 0 ? "▲" : "▼"}</span>{pctTxt(m.daily_roi)}</>}
                       </td>
+                      {!hideIndex && (
+                        <>
                       <td className="border-b border-border/60 px-3 py-2.5 text-right font-semibold tabular-nums text-heading">{m.index_level > 0 ? points(m.index_level) : "—"}</td>
                       <td className={`border-b border-border/60 px-3 py-2.5 text-right tabular-nums ${m.index_change > 0 ? UP : m.index_change < 0 ? DOWN : "text-muted"}`}>
                         {m.index_change === 0 ? "—" : (
@@ -367,6 +375,8 @@ export default function DailyReportTable({ rows: dailyRows, title = "Local Daily
                           </>
                         )}
                       </td>
+                        </>
+                      )}
                     </>
                   ) : (
                     <td colSpan={COLUMNS.length - 1} className="border-b border-border/60" />
@@ -399,6 +409,8 @@ export default function DailyReportTable({ rows: dailyRows, title = "Local Daily
                 <td className={`border-b border-border/60 px-3 py-2.5 text-right font-heading font-bold tabular-nums ${r.daily_roi > 0 ? UP : r.daily_roi < 0 ? DOWN : "text-muted"}`}>
                   {r.daily_roi === 0 ? "—" : <><span className="mr-0.5 text-[9px]" aria-hidden="true">{r.daily_roi > 0 ? "▲" : "▼"}</span>{pctTxt(r.daily_roi)}</>}
                 </td>
+                {!hideIndex && (
+                  <>
                 <td className="border-b border-border/60 px-3 py-2.5 text-right font-medium tabular-nums text-heading">
                   {r.index_level > 0 ? points(r.index_level) : "—"}
                 </td>
@@ -410,6 +422,8 @@ export default function DailyReportTable({ rows: dailyRows, title = "Local Daily
                     </>
                   )}
                 </td>
+                  </>
+                )}
               </tr>
                 </Fragment>
               );

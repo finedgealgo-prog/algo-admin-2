@@ -1,24 +1,18 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import { useTheme } from "../../../context/ThemeContext";
+import { useAuth } from "../../../context/AuthContext";
 import BrandLogo from "../../../components/common/BrandLogo";
 import { useScrollFrame } from "../hooks";
 import { ArrowIcon } from "./Common";
 
 const NAV_LINKS = [
   { id: "home", label: "Home" },
-  { id: "services", label: "Services" },
+  { id: "services", label: "Features" },
   { id: "about", label: "About" },
-  { id: "projects", label: "Projects" },
-  { id: "pricing", label: "Pricing" },
-  { id: "news", label: "News" },
-];
-
-const SOCIAL = [
-  { label: "Facebook", d: "M14 8h3V4h-3a4 4 0 0 0-4 4v2H8v4h2v6h4v-6h3l1-4h-4V8z" },
-  { label: "X", d: "M4 4l16 16M20 4L4 20" },
-  { label: "YouTube", d: "M10 9v6l5-3zM3 12c0-3 .3-5 1.5-5.6C6 5.6 18 5.6 19.5 6.4 20.7 7 21 9 21 12s-.3 5-1.5 5.6c-1.5.8-13.5.8-15 0C3.3 17 3 15 3 12z" },
-  { label: "LinkedIn", d: "M6 9v10M6 5v.01M10 19v-6a3 3 0 0 1 6 0v6M10 10v9" },
+  { id: "projects", label: "How It Works" },
+  { id: "pricing", label: "Plans" },
+  { id: "news", label: "Learn" },
 ];
 
 const Logo = () => (
@@ -28,6 +22,34 @@ const Logo = () => (
 );
 
 type Props = { menuOpen: boolean; setMenuOpen: (open: boolean) => void };
+
+// Login pill for visitors; once signed in the same pill becomes "Dashboard" with the user's avatar
+function AuthCta({ className, onClick }: { className: string; onClick?: () => void }) {
+  const { user, isLoading } = useAuth();
+  if (user && !isLoading) {
+    const initial = (user.name || user.mobile || "U").trim().charAt(0).toUpperCase();
+    return (
+      <Link to={user.is_admin ? "/admin/dashboard" : "/dashboard"} className={`hop-btn ${className}`} onClick={onClick} title={user.name || user.mobile}>
+        <span className="hop-icon hop-in">
+          <ArrowIcon />
+        </span>
+        <span className="hop-label">Dashboard</span>
+        <span className="hop-icon hop-out nav-avatar" aria-hidden="true">{initial}</span>
+      </Link>
+    );
+  }
+  return (
+    <Link to="/signin" className={`hop-btn ${className}`} onClick={onClick}>
+      <span className="hop-icon hop-in">
+        <ArrowIcon />
+      </span>
+      <span className="hop-label">Login</span>
+      <span className="hop-icon hop-out">
+        <ArrowIcon />
+      </span>
+    </Link>
+  );
+}
 
 export default function LandingHeader({ menuOpen, setMenuOpen }: Props) {
   const { toggleTheme } = useTheme();
@@ -64,15 +86,6 @@ export default function LandingHeader({ menuOpen, setMenuOpen }: Props) {
               </ul>
             </nav>
             <div className="nav-actions">
-              <div className="nav-social">
-                {SOCIAL.map(({ label, d }) => (
-                  <a key={label} href="#" aria-label={label}>
-                    <svg viewBox="0 0 24 24">
-                      <path d={d} />
-                    </svg>
-                  </a>
-                ))}
-              </div>
               <button className="theme-toggle" aria-label="Toggle dark mode" onClick={toggleTheme}>
                 <svg className="sun" viewBox="0 0 24 24">
                   <circle cx="12" cy="12" r="4.5" />
@@ -84,15 +97,7 @@ export default function LandingHeader({ menuOpen, setMenuOpen }: Props) {
                   <path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z" />
                 </svg>
               </button>
-              <Link to="/signin" className="hop-btn nav-cta">
-                <span className="hop-icon hop-in">
-                  <ArrowIcon />
-                </span>
-                <span className="hop-label">Login</span>
-                <span className="hop-icon hop-out">
-                  <ArrowIcon />
-                </span>
-              </Link>
+              <AuthCta className="nav-cta" />
               <button className="burger" aria-label="Open menu" onClick={() => setMenuOpen(true)}>
                 <span />
                 <span />
@@ -120,20 +125,10 @@ export default function LandingHeader({ menuOpen, setMenuOpen }: Props) {
             </li>
           ))}
         </ul>
-        <Link to="/signin" className="hop-btn drawer-login" onClick={() => setMenuOpen(false)}>
-          <span className="hop-icon hop-in">
-            <ArrowIcon />
-          </span>
-          <span className="hop-label">Login</span>
-          <span className="hop-icon hop-out">
-            <ArrowIcon />
-          </span>
-        </Link>
+        <AuthCta className="drawer-login" onClick={() => setMenuOpen(false)} />
         <div className="drawer-contact">
-          <h4>Contact Info</h4>
-          <p>12 Market Street, Chennai</p>
-          <p>hello@finedgealgo.com</p>
-          <p>+91 98765 43210</p>
+          <h4>Support</h4>
+          <p>support@finedgealgo.com</p>
         </div>
       </aside>
     </>

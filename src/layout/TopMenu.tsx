@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { ChevronDown, ChevronLeft, ChevronRight, LogOut, X } from "lucide-react";
 import BrandLogo from "../components/common/BrandLogo";
+import { useScannerAccess } from "../utils/scannerAccess";
+import { useAppMenus } from "../utils/appMenus";
 import { useAuth } from "../context/AuthContext";
 import { useTheme } from "../context/ThemeContext";
-import { ADMIN_NAV_ITEMS, INVESTOR_NAV_ITEMS, INVESTORS_NAV_ITEM, NAV_ITEMS, SUBADMIN_NAV_ITEMS, isHrefActive, isItemActive, type NavItem, type SubItem } from "./navItems";
+import { ADMIN_NAV_ITEMS, INVESTOR_NAV_ITEMS, INVESTORS_NAV_ITEM, NAV_ITEMS, SUBADMIN_NAV_ITEMS, isHrefActive, isItemActive, type NavItem, type SubItem, investorScannerItem } from "./navItems";
 
 // Ported from algo-admin's layout/TopMenu.tsx — same menus and behaviour (hover
 // dropdowns, scroll arrows, mobile drawer). The look follows the landing page's sticky
@@ -86,10 +88,16 @@ export default function TopMenu() {
   const { pathname } = useLocation();
   const { user } = useAuth();
   const isAdmin = Boolean(user?.is_admin);
-  const navItems = user?.role === "investor" ? INVESTOR_NAV_ITEMS
-    : isAdmin ? ADMIN_NAV_ITEMS
+  const isInvestor = user?.role === "investor";
+  // investors get finEdge Scanner only when the admin switched it on for them (global + their own)
+  const scannerAccess = useScannerAccess(isInvestor);
+  // menus come from the database (Admin → Menu Management); the built-in ones are only a fallback
+  const dynamic = useAppMenus();
+  const builtIn = isInvestor ? (scannerAccess?.menu_enabled ? [...INVESTOR_NAV_ITEMS, investorScannerItem(scannerAccess)] : INVESTOR_NAV_ITEMS)
+    : isAdmin ? [...ADMIN_NAV_ITEMS, INVESTORS_NAV_ITEM]
     : user?.role === "subadmin" ? [...SUBADMIN_NAV_ITEMS, INVESTORS_NAV_ITEM]
     : NAV_ITEMS;
+  const navItems = dynamic.items ?? (dynamic.items === undefined ? [] : builtIn);
   const [openDesktopMenu, setOpenDesktopMenu] = useState<string | null>(null);
   const [openMobileMenu, setOpenMobileMenu] = useState<string>(
     navItems.find((item) => isItemActive(pathname, item))?.id ?? "",
@@ -203,11 +211,16 @@ export default function TopMenu() {
 
   const renderDesktopSubItems = (children: SubItem[]) =>
     children.map((sub) => {
+      if (sub.heading) {
+        return <div key={`h-${sub.label}-${sub.depth}`} className="px-3.5 pb-1 pt-3 text-[0.7rem] font-bold uppercase tracking-[0.12em] text-muted" style={{ paddingLeft: 14 + (sub.depth ?? 0) * 12 }}>{sub.label}</div>;
+      }
       const active = isHrefActive(pathname, sub.href);
       return (
         <Link
-          key={sub.label}
+          key={`${sub.label}-${sub.href}`}
           to={sub.href}
+          {...(sub.newTab ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+          style={sub.depth ? { marginLeft: sub.depth * 12 } : undefined}
           className={`group relative flex w-full items-center rounded-xl py-2.5 pr-3 text-left text-[0.92rem] transition-colors duration-200 ${
             active ? "bg-primary/10 font-semibold text-primary" : "text-body hover:bg-surface-alt hover:text-primary"
           }`}
@@ -226,11 +239,15 @@ export default function TopMenu() {
 
   const renderMobileSubItems = (children: SubItem[]) =>
     children.map((sub, index) => {
+      if (sub.heading) {
+        return <div key={`h-${sub.label}-${sub.depth}`} className="py-2 pl-4 text-[0.72rem] font-bold uppercase tracking-[0.12em] text-muted" style={{ paddingLeft: 16 + (sub.depth ?? 0) * 12 }}>{sub.label}</div>;
+      }
       const active = isHrefActive(pathname, sub.href);
       return (
         <Link
-          key={sub.label}
+          key={`${sub.label}-${sub.href}`}
           to={sub.href}
+          style={sub.depth ? { marginLeft: sub.depth * 12 } : undefined}
           className={`group relative flex w-full items-center gap-3 rounded-r-xl py-3 pl-4 pr-3 text-left text-[0.94rem] transition-all ${
             active ? "topmenu-mobile-subitem-active font-medium text-primary" : "text-body hover:bg-primary/10 hover:text-primary"
           }`}

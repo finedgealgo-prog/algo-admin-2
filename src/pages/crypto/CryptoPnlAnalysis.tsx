@@ -8,13 +8,16 @@
 //   • Year heatmap, month calendar (labelled PnL / charges / net / DD), equity / drawdown / PnL-vs-DD
 //     lines with Day/Week/Month grouping, weekday pie, weekday + monthly tables
 // Backend returns USD per day; INR uses Delta's fixed peg (usd_inr_rate).
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import Chart from "react-apexcharts";
 import type { ApexOptions } from "apexcharts";
 import PageMeta from "../../components/common/PageMeta";
 import { useTheme } from "../../context/ThemeContext";
+import { useAuth } from "../../context/AuthContext";
 import { authFetch } from "../../utils/authGuard";
 import DateInput from "../../components/ui/DateInput";
+import DailyReportTable, { type DailyReportRow } from "../../components/scanner/DailyReportTable";
 
 const ALGO2_API_BASE = (
   (import.meta.env.VITE_ALGO2_API_BASE_URL as string) || "http://localhost:8010"
@@ -32,6 +35,8 @@ type ApiResponse = {
   last_date: string;
   tz: "utc" | "ist";
   detail?: string;
+  wallet?: { balance_usd: number; available_usd: number } | null;
+  sync?: { syncing?: boolean; error: string | null; last_sync_at: string | null; last_full_sync_at: string | null; last_sync_mode: string | null; wallet_rows: number; order_rows: number };
   capital?: {
     flows: { date: string; time: string; type: "deposit" | "withdrawal"; amount: number }[];
     deposits: number;
@@ -154,7 +159,7 @@ function computeStats(entries: Entry[]) {
   let maxProfit = -Infinity, maxLoss = Infinity, maxProfitDate = "", maxLossDate = "";
   let longestWin = 0, longestLose = 0, streak = 0;
   let inWin: boolean | null = null;
-  let cum = 0, peak = 0, maxDD = 0;
+  let cum = 0, peak = 0, maxDD = 0, flatCount = 0;
   for (const e of entries) {
     const v = e.value;
     if (v > maxProfit) { maxProfit = v; maxProfitDate = e.date; }
@@ -168,7 +173,7 @@ function computeStats(entries: Entry[]) {
       streak = inWin === false || inWin === null ? streak + 1 : 1;
       inWin = false; longestLose = Math.max(longestLose, streak);
     } else {
-      streak = 0; inWin = null;
+      streak = 0; inWin = null; flatCount++;
     }
     cum += v;
     if (cum > peak) peak = cum;
@@ -177,7 +182,10 @@ function computeStats(entries: Entry[]) {
   const total = entries.reduce((s, e) => s + e.value, 0);
   const days = entries.length;
   return {
-    total, days, winCount, loseCount, longestWin, longestLose,
+    total, days, winCount, loseCount, longestWin, longestLose, flatCount,
+    grossProfit: winSum, grossLoss: loseSum,
+    profitFactor: loseSum < 0 ? winSum / -loseSum : Infinity,
+    payoff: loseCount && winCount && loseSum < 0 ? (winSum / winCount) / (-loseSum / loseCount) : Infinity,
     maxProfit: days ? maxProfit : 0, maxLoss: days ? maxLoss : 0, maxProfitDate, maxLossDate,
     avgWin: winCount ? winSum / winCount : 0,
     avgLoss: loseCount ? loseSum / loseCount : 0,
@@ -216,23 +224,9 @@ function prettyLabel(label: string, grouping: Grouping): string {
 
 // ── small presentational pieces (Falcon-style cards as in flat.php) ─────────
 // `corner` picked the old theme's corner art; still accepted, no longer drawn
-function StatCard({ title, children, tone }: { title: React.ReactNode; children: React.ReactNode; corner?: number; tone?: "success" | "danger" }) {
-  const color = tone === "success" ? GREEN : tone === "danger" ? RED : undefined;
-  return (
-    <div className={`nx-stat-card relative min-w-[12rem] overflow-hidden rounded-xl border border-border bg-card shadow-[0_1px_2px_rgba(16,24,40,0.05)] ${tone === "success" ? "tone-up" : tone === "danger" ? "tone-down" : ""}`}>
-      <div className="relative p-5">
-        <h6 className="mb-1.5 text-[11.5px] font-semibold uppercase tracking-[0.06em] text-muted">{title}</h6>
-        <div className="font-heading text-[1.45rem] font-bold leading-tight tabular-nums text-heading" style={color ? { color } : undefined}>
-          {children}
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function Panel({ title, actions, children, className = "" }: { title: string; actions?: React.ReactNode; children: React.ReactNode; className?: string }) {
   return (
-    <div className={`nx-rise rounded-xl border border-border bg-card shadow-[0_1px_2px_rgba(16,24,40,0.05)] ${className}`}>
+    <div className={`nx-rise rounded-2xl border border-border bg-card shadow-theme-xs ${className}`}>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-3.5">
         <h6 className="nx-panel-title font-heading text-[15px] font-bold text-heading">{title}</h6>
         {actions}
@@ -285,6 +279,9 @@ function ProgressBar({ percent, label, negative }: { percent: number; label: str
 
 // ── page ────────────────────────────────────────────────────────────────────
 export default function CryptoPnlAnalysis() {
+  const { user } = useAuth();
+  const canSeeTargetSections = user?.mobile === "7667662644";
+  const [targetOpen, setTargetOpen] = useState(false);
   const [data, setData] = useState<ApiResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -333,13 +330,13 @@ export default function CryptoPnlAnalysis() {
   }, []);
   useEffect(() => { localStorage.setItem(LS.target, String(targetPct)); }, [targetPct]);
 
-  const load = useCallback(async (refresh = false) => {
+  const load = useCallback(async (refresh = false, full = false) => {
     if (!accountId) return;
     setLoading(true);
     setError("");
     try {
       const res = await authFetch(
-        `${PNL_HISTORY_URL}?account_id=${encodeURIComponent(accountId)}&tz=${tz}${refresh ? "&refresh=true" : ""}`,
+        `${PNL_HISTORY_URL}?account_id=${encodeURIComponent(accountId)}&tz=${tz}${refresh ? "&refresh=true" : ""}${full ? "&full=true" : ""}`,
       );
       const body = (await res.json().catch(() => null)) as ApiResponse | null;
       if (!res.ok || !body || body.status !== "success") {
@@ -354,6 +351,26 @@ export default function CryptoPnlAnalysis() {
     }
   }, [tz, accountId]);
   useEffect(() => { void load(); }, [load]);
+
+  // The API answers from its database right away and pulls new trades from Delta in the
+  // background; while that runs, quietly fetch again (no loader) so the page catches up.
+  const syncPolls = useRef(0);
+  useEffect(() => { syncPolls.current = 0; }, [load]);
+  useEffect(() => {
+    if (!data?.sync?.syncing || syncPolls.current >= 5) return;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      syncPolls.current += 1;
+      try {
+        const res = await authFetch(`${PNL_HISTORY_URL}?account_id=${encodeURIComponent(accountId)}&tz=${tz}`);
+        const body = (await res.json().catch(() => null)) as ApiResponse | null;
+        if (!cancelled && res.ok && body?.status === "success") setData(body);
+      } catch {
+        // keep showing what we have
+      }
+    }, 3000);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [data, tz, accountId]);
 
   const rate = data?.usd_inr_rate || 85;
   const fx = currency === "INR" ? rate : 1;
@@ -454,7 +471,7 @@ export default function CryptoPnlAnalysis() {
   const isDark = theme === "dark";
   const chartText = isDark ? "#9fb4b8" : "#3d4857";
   const baseChart = (colors: string[]): ApexOptions => ({
-    chart: { toolbar: { show: true, tools: { download: true, zoom: true, pan: true, reset: true, selection: false, zoomin: true, zoomout: true } }, fontFamily: "Inter, sans-serif", animations: { enabled: false }, foreColor: chartText },
+    chart: { toolbar: { show: false }, zoom: { enabled: false, allowMouseWheelZoom: false }, selection: { enabled: false }, fontFamily: "Inter, sans-serif", animations: { enabled: false }, foreColor: chartText },
     colors,
     stroke: { width: 2, curve: "straight" },
     dataLabels: { enabled: false },
@@ -506,6 +523,9 @@ export default function CryptoPnlAnalysis() {
 
   // Capital + cumulative PnL: invested amount as of each day (deposits − withdrawals
   // up to that day) plus cumulative PnL — once before charges, once after charges.
+  // Current capital = Delta's live wallet balance (what the Delta app shows); falls back to
+  // invested + net PnL when the balance call isn't available.
+  const currentCapital = data?.wallet ? data.wallet.balance_usd * fx : null;
   const [capEqGroup, setCapEqGroup] = useState<Grouping>("day");
   const capitalEquity = useMemo(() => {
     const pnlByDate = new Map(entries.map((e) => [e.date, e]));
@@ -526,8 +546,33 @@ export default function CryptoPnlAnalysis() {
       if (points.length && points[points.length - 1].label === label) points[points.length - 1] = point;
       else points.push(point);
     }
-    return points;
-  }, [entries, capitalInfo.flows, capitalInfo.opening, capEqGroup]);
+    // Anchor to the live Delta balance: shift the PnL curves by (live − last net value) so the
+    // "with charges" line ends exactly at the wallet; invested capital is never shifted.
+    const shift = currentCapital != null && points.length ? currentCapital - points[points.length - 1].net : 0;
+    return shift ? points.map((q) => ({ ...q, gross: q.gross + shift, net: q.net + shift })) : points;
+  }, [entries, capitalInfo.flows, capitalInfo.opening, capEqGroup, currentCapital]);
+  // Peak capital: highest point of (invested + cumulative net PnL) day by day, and how far
+  // the current value sits below it.
+  const peakInfo = useMemo(() => {
+    const pnlByDate = new Map(entries.map((e) => [e.date, e.value - e.charges]));
+    const flowByDate = new Map<string, number>();
+    for (const f of capitalInfo.flows) flowByDate.set(f.date, (flowByDate.get(f.date) || 0) + (f.type === "deposit" ? f.amount : -f.amount));
+    const dates = [...new Set([...pnlByDate.keys(), ...flowByDate.keys()])].sort();
+    let invested = capitalInfo.opening, cum = 0, peak = -Infinity, peakDate = "", cur = capitalInfo.opening;
+    for (const d of dates) {
+      invested += flowByDate.get(d) || 0;
+      cum += pnlByDate.get(d) || 0;
+      cur = invested + cum;
+      if (cur > peak) { peak = cur; peakDate = d; }
+    }
+    if (!dates.length) return { peak: 0, peakDate: "", current: 0, dd: 0, ddPct: 0 };
+    // Anchor the curve to the live Delta balance: shift every point by (live − formula-current)
+    // so "current" equals the Delta wallet and the peak/drawdown come from the same base.
+    const shift = currentCapital != null ? currentCapital - cur : 0;
+    peak += shift; cur += shift;
+    const dd = Math.max(peak - cur, 0);
+    return { peak, peakDate, current: cur, dd, ddPct: peak > 0 ? (dd / peak) * 100 : 0 };
+  }, [entries, capitalInfo.flows, capitalInfo.opening, currentCapital]);
   // Same curve after charges (broker fee + GST) — shown as a 2nd line on Net PNL Equity.
   const equityNet = useMemo(
     () => equitySeries(entries.map((e) => ({ ...e, value: e.value - e.charges })), equityGroup),
@@ -545,6 +590,31 @@ export default function CryptoPnlAnalysis() {
     const labels = Object.keys(sums);
     return { labels, actual: labels.map((l) => sums[l]) };
   }, [entries]);
+  // Local Daily Report rows: capital (page capital, or invested amount) + cumulative net PnL per
+  // trading day. Deposits/withdrawals are kept out, so weekly / monthly PnL is pure trading PnL.
+  const [breakupTab, setBreakupTab] = useState<"weekly" | "monthly">("weekly");
+  const dailyReportRows = useMemo<DailyReportRow[]>(() => {
+    if (!entries.length) return [];
+    const sorted = [...entries].sort((a, b) => a.date.localeCompare(b.date));
+    const base = capital > 0 ? capital : capitalInfo.finalInvested;
+    const rows: DailyReportRow[] = [];
+    const start = addDays(parseDate(sorted[0].date), -1);
+    let value = base;
+    rows.push({ date: toIso(start), portfolio_value: +value.toFixed(2), daily_pnl: 0, daily_roi: 0, index_level: 0, index_change: 0, index_change_pct: 0 });
+    for (const e of sorted) {
+      const pnl = e.value - e.charges;
+      const prev = value;
+      value += pnl;
+      rows.push({
+        date: e.date,
+        portfolio_value: +value.toFixed(2),
+        daily_pnl: +pnl.toFixed(2),
+        daily_roi: prev > 0 ? +((pnl / prev) * 100).toFixed(4) : 0,
+        index_level: 0, index_change: 0, index_change_pct: 0,
+      });
+    }
+    return rows;
+  }, [entries, capital, capitalInfo.finalInvested]);
   // Daily PnL panel's weekday chart: per weekday, PnL before and after charges
   const weekdayTotals = useMemo(() => {
     const rows = [1, 2, 3, 4, 5, 6, 0].map((wd) => ({ wd, name: WEEKDAY_FULL[wd], days: 0, gross: 0, charges: 0 }));
@@ -603,14 +673,32 @@ export default function CryptoPnlAnalysis() {
           <div className="ml-auto flex flex-wrap items-center gap-2 text-[0.8rem]">
             <Toggle options={[["INR", "₹ INR"], ["USD", "$ USD"]]} value={currency} onChange={(v) => setCurrency(v as Currency)} />
             <Toggle options={[["utc", "UTC day"], ["ist", "IST day"]]} value={tz} onChange={(v) => setTz(v as "utc" | "ist")} />
+            {data?.sync?.last_sync_at && (
+              <span className="hidden text-[11.5px] text-muted lg:inline" title={`Stored: ${data.sync.wallet_rows} ledger rows, ${data.sync.order_rows} orders${data.sync.last_full_sync_at ? ` · full sync ${new Date(data.sync.last_full_sync_at).toLocaleString()}` : ""}`}>
+                {data.sync.error ? <span style={{ color: RED }}>Sync failed — showing saved data · </span> : null}
+                Synced {new Date(data.sync.last_sync_at).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}
+              </span>
+            )}
             <button
               type="button"
               onClick={() => void load(true)}
               disabled={loading}
+              title="Fetch only the new rows from Delta since the last sync"
               className="nx-btn nx-btn-primary h-8 px-4 text-[12.5px]"
             >
-              {loading ? "Refreshing…" : "Refresh"}
+              {loading ? "Syncing…" : "Refresh"}
             </button>
+            {user?.is_admin && (
+              <button
+                type="button"
+                onClick={() => { if (window.confirm("Re-download the full history from Delta? This can take a while.")) void load(true, true); }}
+                disabled={loading}
+                title="Re-download the whole history from Delta and rebuild the saved copy"
+                className="nx-btn nx-btn-outline h-8 px-3 text-[12.5px]"
+              >
+                Full resync
+              </button>
+            )}
           </div>
         </nav>
 
@@ -631,8 +719,21 @@ export default function CryptoPnlAnalysis() {
 
         {error && <div className="mb-4 rounded-2xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-red-600">{error}</div>}
 
+        {/* ── Profit % carry-forward sections: only for the owner mobile, collapsed by default ── */}
+        {canSeeTargetSections && (
+          <div className="mb-4">
+            <button
+              type="button"
+              onClick={() => setTargetOpen((v) => !v)}
+              className="mb-3 flex w-full items-center justify-between rounded-xl border border-border bg-card px-5 py-3 text-left font-heading text-[15px] font-bold text-heading"
+            >
+              <span>Profit Percentage (with / without carry forward Month)</span>
+              <span className="text-[12px] text-muted">{targetOpen ? "Collapse ▲" : "Expand ▼"}</span>
+            </button>
+            {targetOpen && (
+              <div>
         {/* capital / target settings */}
-        <div className="mb-3 flex flex-wrap items-end gap-4 rounded-xl border border-border bg-card shadow-[0_1px_2px_rgba(16,24,40,0.05)] px-5 py-3 text-[0.85rem]">
+        <div className="mb-4 flex flex-wrap items-end gap-4 rounded-xl border border-border bg-card shadow-[0_1px_2px_rgba(16,24,40,0.05)] px-5 py-3 text-[0.85rem]">
           <label className="flex flex-col gap-1">
             <span className="font-medium text-heading">Capital (₹)</span>
             <input
@@ -724,124 +825,91 @@ export default function CryptoPnlAnalysis() {
           ))}
         </div>
 
-        {/* ── headline cards ── */}
-        <div className="nx-stagger mb-4 grid gap-4 sm:grid-cols-2 md:grid-cols-4">
-          <StatCard title="Capital" corner={1}>{money(capital, 0)}</StatCard>
-          <StatCard title="Realised PNL" corner={1} tone={stats.total < 0 ? "danger" : "success"}>
-            {money(stats.total)} <span className="text-[23px] font-bold">({pctOfCapital(stats.total).toFixed(2)}%)</span>
-          </StatCard>
-          <StatCard title="Actual Net Realised PNL" corner={3} tone={stats.total - totalCharges < 0 ? "danger" : "success"}>
-            {money(stats.total - totalCharges)}
-          </StatCard>
-          <StatCard title="PnL to DD Ratio" corner={4}>{Number.isFinite(stats.pnlToDd) ? stats.pnlToDd.toFixed(2) : "∞"}</StatCard>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ── performance summary: one card, 4 key numbers + charges line ── */}
+        <div className="nx-stagger mb-4 grid gap-4 grid-cols-2 xl:grid-cols-4">
+            <Kpi icon="💼" label="Capital" hint="Starting capital for this view">{money(capital, 0)}</Kpi>
+            <Kpi icon="💰" label="Current capital" hint="Live Delta wallet balance"
+              tone={(currentCapital ?? peakInfo.current) >= capitalInfo.finalInvested ? "success" : "danger"}>{money(currentCapital ?? peakInfo.current, 0)}</Kpi>
+            <Kpi icon="📈" label="Realised PnL" hint="Before charges" tone={stats.total < 0 ? "danger" : "success"}
+              sub={`${pctOfCapital(stats.total).toFixed(2)}%`}>{money(stats.total)}</Kpi>
+            <Kpi icon="✅" label="Net PnL" hint="After all charges" tone={stats.total - totalCharges < 0 ? "danger" : "success"}
+              sub={`${pctOfCapital(stats.total - totalCharges).toFixed(2)}%`}>{money(stats.total - totalCharges)}</Kpi>
         </div>
 
-        {/* ── charges (kept separate from PnL) ── */}
-        <div className="nx-stagger mb-4 grid gap-4 sm:grid-cols-3">
-          <StatCard title="Broker Charges" corner={2} tone="danger">{money(totalBrokerage)}</StatCard>
-          <StatCard title="GST (Govt Charges)" corner={2} tone="danger">{money(totalGst)}</StatCard>
-          <StatCard title="Total Charges" corner={2} tone="danger">{money(totalCharges)}</StatCard>
+        {/* ── highlights: win rate, best day, worst day (single row, 2 lines each) ── */}
+        <div className="nx-stagger mb-4 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+          <Kpi icon="🎯" label={`Win rate · ${stats.days} days`} tone={stats.days === 0 ? undefined : stats.winRate >= 50 ? "success" : "danger"}
+            sub={`${stats.winCount}W · ${stats.loseCount}L${stats.flatCount ? ` · ${stats.flatCount}F` : ""}`}
+            bar={stats.days > 0 ? stats.winRate : 0}>{stats.winRate.toFixed(1)}%</Kpi>
+          <Kpi icon="🏆" label="Best day" tone="success" aside={dayAside(stats.maxProfitDate)}>{money(stats.maxProfit)}</Kpi>
+          <Kpi icon="⚠️" label="Worst day" tone="danger" aside={dayAside(stats.maxLossDate)}>{money(stats.maxLoss)}</Kpi>
+          <Kpi icon="⚖️" label="PnL / Drawdown" hint="Realised PnL ÷ max drawdown">{Number.isFinite(stats.pnlToDd) ? stats.pnlToDd.toFixed(2) : "∞"}</Kpi>
+        </div>
+
+        {/* ── row 3: profit factor, payoff ratio, peak capital ── */}
+        <div className="nx-stagger mb-4 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+          <Kpi icon="🧮" label="Profit factor" hint="Gross profit ÷ gross loss" tone={stats.profitFactor >= 1 ? "success" : "danger"}>{Number.isFinite(stats.profitFactor) ? stats.profitFactor.toFixed(2) : "∞"}</Kpi>
+          <Kpi icon="⚔️" label="Payoff ratio (avg win ÷ avg loss)" hint="Average profit on a win day ÷ average loss on a loss day" tone={stats.payoff >= 1 ? "success" : "danger"}>{Number.isFinite(stats.payoff) ? stats.payoff.toFixed(2) : "∞"}</Kpi>
+          <PeakCard className="md:col-span-2" gainPct={capital > 0 ? pctOfCapital(peakInfo.peak - capital) : null} peak={peakInfo.peak} peakDate={peakInfo.peakDate} current={peakInfo.current} dd={peakInfo.dd} ddPct={peakInfo.ddPct} money={money} />
         </div>
 
         {/* ── capital & returns (deposits/withdrawals kept out of PnL) ── */}
         <Panel title="Capital & Returns" className="mb-4">
-          <div className="nx-stagger mb-4 grid gap-4 sm:grid-cols-2 md:grid-cols-5">
-            <StatCard title="Total Deposited" corner={1}>{money(capitalInfo.deposits)}</StatCard>
-            <StatCard title="Total Withdrawn" corner={2}>{money(capitalInfo.withdrawals)}</StatCard>
-            <StatCard title="Final Invested Amount" corner={3}>{money(capitalInfo.finalInvested)}</StatCard>
-            <StatCard title="Net PnL (after charges)" corner={4} tone={capitalInfo.totalNet < 0 ? "danger" : "success"}>{money(capitalInfo.totalNet)}</StatCard>
-            <StatCard title="Overall Return" corner={5} tone={capitalInfo.totalRet < 0 ? "danger" : "success"}>{capitalInfo.totalRet.toFixed(2)}%</StatCard>
+          <div className="grid gap-4 md:grid-cols-3">
+            <StatGroup title="🏦 Capital flow">
+              <Info label="Total deposited" value={money(capitalInfo.deposits)} />
+              <Info label="Total withdrawn" value={money(capitalInfo.withdrawals)} />
+              <Info label="Final invested amount" value={money(capitalInfo.finalInvested)} />
+            </StatGroup>
+            <StatGroup title="📈 Returns">
+              <Info label="Realised PnL (before charges)" value={money(stats.total)} tone={stats.total < 0 ? "danger" : "success"} />
+              <Info label="Net PnL (after charges)" value={money(capitalInfo.totalNet)} tone={capitalInfo.totalNet < 0 ? "danger" : "success"} />
+              <Info label="Overall return" value={`${capitalInfo.totalRet.toFixed(2)}%`} tone={capitalInfo.totalRet < 0 ? "danger" : "success"} />
+            </StatGroup>
+            <StatGroup title="🧾 Charges">
+              <Info label="Broker charges" value={money(totalBrokerage)} tone="danger" />
+              <Info label="GST (govt charges)" value={money(totalGst)} tone="danger" />
+              <Info label="Total charges" value={money(totalCharges)} tone="danger" />
+            </StatGroup>
           </div>
-
-          <div className="mb-2 text-[13px] font-semibold text-heading">Month-wise return on invested amount</div>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[760px] text-[12.5px]">
-              <thead>
-                <tr className="bg-surface-alt text-left text-[11px] font-bold uppercase tracking-wide text-body">
-                  <th className="px-3 py-2.5 first:rounded-l-xl">Month</th>
-                  <th className="px-3 py-2.5 text-right">Deposited</th>
-                  <th className="px-3 py-2.5 text-right">Withdrawn</th>
-                  <th className="px-3 py-2.5 text-right">Invested (month end)</th>
-                  <th className="px-3 py-2.5 text-right">PnL</th>
-                  <th className="px-3 py-2.5 text-right">Charges</th>
-                  <th className="px-3 py-2.5 text-right">Net PnL</th>
-                  <th className="px-3 py-2.5 text-right last:rounded-r-xl">Return %</th>
-                </tr>
-              </thead>
-              <tbody>
-                {capitalInfo.rows.map((r) => {
-                  const [yy, mm] = r.month.split("-");
-                  return (
-                    <tr key={r.month} className="border-b border-border transition-colors hover:bg-surface-alt/50">
-                      <td className="px-3 py-2.5 font-medium text-heading">{MONTHS[Number(mm) - 1]} {yy}</td>
-                      <td className="px-3 py-2.5 text-right">{r.dep ? money(r.dep) : "—"}</td>
-                      <td className="px-3 py-2.5 text-right">{r.wd ? money(r.wd) : "—"}</td>
-                      <td className="px-3 py-2.5 text-right font-semibold">{money(r.invested)}</td>
-                      <td className="px-3 py-2.5 text-right" style={{ color: pnlColor(r.pnl) }}>{money(r.pnl)}</td>
-                      <td className="px-3 py-2.5 text-right" style={{ color: RED }}>{r.charges ? `-${money(r.charges)}` : "—"}</td>
-                      <td className="px-3 py-2.5 text-right font-semibold" style={{ color: pnlColor(r.net) }}>{money(r.net)}</td>
-                      <td className="px-3 py-2.5 text-right font-bold" style={{ color: pnlColor(r.ret) }}>{r.invested > 0 ? `${r.ret.toFixed(2)}%` : "—"}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          <div className="mt-2 text-[11px] text-muted">
-            Invested = total deposited − total withdrawn up to that month's end · Return % = Net PnL (after charges) ÷ Invested
-          </div>
-
-          <button type="button" onClick={() => setShowFlows((v) => !v)} className="nx-btn nx-btn-outline mt-4 h-8 px-4 text-xs">
-            {showFlows ? "Hide" : "Show"} all deposits & withdrawals ({capitalInfo.flows.length})
-          </button>
-          {showFlows && (
-            <div className="mt-2 overflow-x-auto">
-              <table className="w-full min-w-[420px] text-[12.5px]">
-                <thead>
-                  <tr className="bg-surface-alt text-left text-[11px] font-bold uppercase tracking-wide text-body">
-                    <th className="px-3 py-2.5 first:rounded-l-xl">Date</th>
-                    <th className="px-3 py-2.5 first:rounded-l-xl">Time ({data?.tz.toUpperCase()})</th>
-                    <th className="px-3 py-2.5 first:rounded-l-xl">Type</th>
-                    <th className="px-3 py-2.5 text-right last:rounded-r-xl">Amount</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {capitalInfo.flows.map((f, i) => (
-                    <tr key={i} className="border-b border-border transition-colors hover:bg-surface-alt/50">
-                      <td className="px-3 py-2.5">{f.date}</td>
-                      <td className="px-3 py-2.5">{f.time}</td>
-                      <td className="px-3 py-2.5">
-                        <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${f.type === "deposit" ? "bg-emerald-500/10 text-emerald-600" : "bg-red-500/10 text-red-600"}`}>
-                          {f.type === "deposit" ? "Deposit" : "Withdrawal"}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-semibold" style={{ color: f.type === "deposit" ? GREEN : RED }}>
-                        {f.type === "deposit" ? "+" : "-"}{money(f.amount)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
         </Panel>
 
         {/* ── statistics ── */}
         <Panel title="Statistics" className="mb-4">
-          <div className="nx-stagger grid gap-4 sm:grid-cols-3 md:grid-cols-4">
-            <StatCard title="Total Trading Days" corner={1} tone="success">{stats.days}</StatCard>
-            <StatCard title="Win Days" corner={2} tone="success">{stats.winCount}</StatCard>
-            <StatCard title="Loss Days" corner={3} tone="danger">{stats.loseCount}</StatCard>
-            <StatCard title="Max Winning Streak Days" corner={4} tone="success">{stats.longestWin}</StatCard>
-            <StatCard title="Max Losing Streak Days" corner={5} tone="danger">{stats.longestLose}</StatCard>
-            <StatCard title="Win Rate" corner={6} tone="success">{stats.winRate.toFixed(2)}%</StatCard>
-            <StatCard title={`Max Profit in a Day -- ${stats.maxProfitDate}`} corner={2} tone="success">{money(stats.maxProfit)}</StatCard>
-            <StatCard title={`Max Loss in a Day -- ${stats.maxLossDate}`} corner={3} tone="danger">{money(stats.maxLoss)}</StatCard>
-            <StatCard title="Avg Profit/Loss Daily" corner={4} tone={stats.avgDaily < 0 ? "danger" : "success"}>{money(stats.avgDaily)}</StatCard>
-            <StatCard title="Avg Profit on Profit Days" corner={5} tone="success">{money(stats.avgWin)}</StatCard>
-            <StatCard title="Avg Loss on Loss Days" corner={6} tone="danger">{money(stats.avgLoss)}</StatCard>
-            <StatCard title="Max Drawdown" corner={7} tone="danger">{money(stats.maxDD)}</StatCard>
+          <div className="grid gap-4 md:grid-cols-3">
+            <StatGroup title="📅 Streaks">
+              <Info label="Max winning streak" value={`${stats.longestWin} days`} tone="success" />
+              <Info label="Max losing streak" value={`${stats.longestLose} days`} tone="danger" />
+              <Info label="Win days" value={String(stats.winCount)} tone="success" />
+              <Info label="Loss days" value={String(stats.loseCount)} tone="danger" />
+            </StatGroup>
+            <StatGroup title="💰 Profit quality">
+              <Info label="Gross profit" value={money(stats.grossProfit)} tone="success" />
+              <Info label="Gross loss" value={money(stats.grossLoss)} tone="danger" />
+            </StatGroup>
+            <StatGroup title="📊 Averages & risk">
+              <Info label="Avg daily PnL" value={money(stats.avgDaily)} tone={stats.avgDaily < 0 ? "danger" : "success"} />
+              <Info label="Avg on profit days" value={money(stats.avgWin)} tone="success" />
+              <Info label="Avg on loss days" value={money(stats.avgLoss)} tone="danger" />
+              <Info label="Max drawdown" value={`${money(stats.maxDD)} (${pctOfCapital(stats.maxDD).toFixed(2)}%)`} tone="danger" />
+            </StatGroup>
           </div>
+        </Panel>
+
+        {/* ── weekly / monthly breakups (tabs) ── */}
+        <Panel
+          title="Breakups"
+          className="mb-4"
+          actions={<Toggle options={[["weekly", "Weekly Breakups"], ["monthly", "Monthly Breakups"]]} value={breakupTab} onChange={(v) => setBreakupTab(v as "weekly" | "monthly")} />}
+        >
+          {breakupTab === "weekly"
+            ? <BreakupTable columns={WEEKDAYS} rows={weekdayByYear} short={short} money={money} pct={pctOfCapital} noun="weekdays" />
+            : <BreakupTable columns={MONTHS} rows={monthByYear} short={short} money={money} pct={pctOfCapital} noun="months" />}
         </Panel>
 
         {/* ── heatmap ── */}
@@ -876,22 +944,27 @@ export default function CryptoPnlAnalysis() {
         </Panel>
 
         {/* ── capital + cumulative PnL (full width, before Net PNL Equity) ── */}
-        <Panel title="Capital + Cumulative PnL" className="mb-4" actions={<GroupingButtons value={capEqGroup} onChange={setCapEqGroup} />}>
+        <Panel
+          title="Capital + Cumulative PnL"
+          className="mb-4"
+          actions={
+            <div className="flex flex-wrap items-center gap-2 text-[12px]">
+              {capitalEquity.length > 0 && (() => {
+                const last = capitalEquity[capitalEquity.length - 1];
+                return (
+                  <>
+                    <SummaryChip inline label="Invested capital" value={money(last.invested)} />
+                    <SummaryChip inline label="Capital + PnL (without charges)" value={money(last.gross)} color={pnlColor(last.gross - last.invested)} />
+                    <SummaryChip inline label="Capital + PnL (with charges)" value={money(last.net)} color={pnlColor(last.net - last.invested)} />
+                  </>
+                );
+              })()}
+              <GroupingButtons value={capEqGroup} onChange={setCapEqGroup} />
+            </div>
+          }
+        >
           {capitalEquity.length === 0 ? <Empty /> : (
             <>
-              <div className="mb-3 flex flex-wrap gap-2 text-[12px]">
-                <SummaryChip label="Invested capital" value={money(capitalEquity[capitalEquity.length - 1].invested)} />
-                <SummaryChip
-                  label="Capital + PnL (without charges)"
-                  value={money(capitalEquity[capitalEquity.length - 1].gross)}
-                  color={pnlColor(capitalEquity[capitalEquity.length - 1].gross - capitalEquity[capitalEquity.length - 1].invested)}
-                />
-                <SummaryChip
-                  label="Capital + PnL (with charges)"
-                  value={money(capitalEquity[capitalEquity.length - 1].net)}
-                  color={pnlColor(capitalEquity[capitalEquity.length - 1].net - capitalEquity[capitalEquity.length - 1].invested)}
-                />
-              </div>
               <Chart
                 type="line"
                 height={420}
@@ -966,21 +1039,11 @@ export default function CryptoPnlAnalysis() {
           {/* ── weekday pie ── */}
           <Panel title="Weekly PNL">
             {weekdayPie.labels.length === 0 ? <Empty /> : (
-              <Chart
-                type="pie"
-                height={400}
-                // A pie can't draw a negative slice — flat.php clamps losing weekdays to 1;
-                // same here, but the tooltip/legend still show the real (negative) total.
-                series={weekdayPie.actual.map((v) => (v > 0 ? +v.toFixed(2) : 1))}
-                options={{
-                  chart: { fontFamily: "Inter, sans-serif", foreColor: chartText },
-                  labels: weekdayPie.labels,
-                  colors: ["#05a4bf", "#22c55e", "#4cc3d6", "#f59e0b", "#8b5cf6", "#0b3a44", "#ef4444"],
-                  title: { text: "Weekly PnL", style: { fontWeight: 500 } },
-                  legend: { position: "right", formatter: (name: string, o: { seriesIndex: number }) => `${name}: ${money(weekdayPie.actual[o.seriesIndex])}` },
-                  tooltip: { theme: isDark ? "dark" : "light", y: { formatter: (_v: number, o: { seriesIndex: number }) => money(weekdayPie.actual[o.seriesIndex]) } },
-                  dataLabels: { enabled: true, dropShadow: { enabled: false }, style: { colors: ["#fff"] } },
-                }}
+              <Pie3D
+                labels={weekdayPie.labels}
+                values={weekdayPie.actual}
+                colors={["#05a4bf", "#22c55e", "#4cc3d6", "#f59e0b", "#8b5cf6", "#0b3a44", "#ef4444"]}
+                money={money}
               />
             )}
           </Panel>
@@ -1056,21 +1119,179 @@ export default function CryptoPnlAnalysis() {
           </Panel>
         </div>
 
-        {/* ── weekday breakups ── */}
-        <Panel title="Weekly Breakups" className="mb-4">
-          <BreakupTable columns={WEEKDAYS} rows={weekdayByYear} short={short} />
-        </Panel>
+        {/* ── Local Daily Report (daily / weekly / monthly) ── */}
+        {dailyReportRows.length > 0 && (
+          <div className="mb-4">
+            <DailyReportTable rows={dailyReportRows} symbol={sym} hideIndex title="Local Daily Report" caption="net PnL & capital" valueLabel="Capital + Net PnL" />
+          </div>
+        )}
 
-        {/* ── monthly breakups ── */}
-        <Panel title="Monthly Breakups" className="mb-4">
-          <BreakupTable columns={MONTHS} rows={monthByYear} short={short} />
+        {/* ── month-wise return on invested amount: admin + owner (7667662644), bottom of the page ── */}
+        {(user?.is_admin || canSeeTargetSections) && (
+        <Panel title="Month-wise return on invested amount" className="mb-4">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[760px] text-[12.5px]">
+              <thead>
+                <tr className="bg-surface-alt text-left text-[11px] font-bold uppercase tracking-wide text-body">
+                  <th className="px-3 py-2.5 first:rounded-l-xl">Month</th>
+                  <th className="px-3 py-2.5 text-right">Deposited</th>
+                  <th className="px-3 py-2.5 text-right">Withdrawn</th>
+                  <th className="px-3 py-2.5 text-right">Invested (month end)</th>
+                  <th className="px-3 py-2.5 text-right">PnL</th>
+                  <th className="px-3 py-2.5 text-right">Charges</th>
+                  <th className="px-3 py-2.5 text-right">Net PnL</th>
+                  <th className="px-3 py-2.5 text-right last:rounded-r-xl">Return %</th>
+                </tr>
+              </thead>
+              <tbody>
+                {capitalInfo.rows.map((r) => {
+                  const [yy, mm] = r.month.split("-");
+                  return (
+                    <tr key={r.month} className="border-b border-border transition-colors hover:bg-surface-alt/50">
+                      <td className="px-3 py-2.5 font-medium text-heading">{MONTHS[Number(mm) - 1]} {yy}</td>
+                      <td className="px-3 py-2.5 text-right">{r.dep ? money(r.dep) : "—"}</td>
+                      <td className="px-3 py-2.5 text-right">{r.wd ? money(r.wd) : "—"}</td>
+                      <td className="px-3 py-2.5 text-right font-semibold">{money(r.invested)}</td>
+                      <td className="px-3 py-2.5 text-right" style={{ color: pnlColor(r.pnl) }}>{money(r.pnl)}</td>
+                      <td className="px-3 py-2.5 text-right" style={{ color: RED }}>{r.charges ? `-${money(r.charges)}` : "—"}</td>
+                      <td className="px-3 py-2.5 text-right font-semibold" style={{ color: pnlColor(r.net) }}>{money(r.net)}</td>
+                      <td className="px-3 py-2.5 text-right font-bold" style={{ color: pnlColor(r.ret) }}>{r.invested > 0 ? `${r.ret.toFixed(2)}%` : "—"}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div className="mt-2 text-[11px] text-muted">
+            Invested = total deposited − total withdrawn up to that month's end · Return % = Net PnL (after charges) ÷ Invested
+          </div>
+
+          <button type="button" onClick={() => setShowFlows((v) => !v)} className="nx-btn nx-btn-outline mt-4 h-8 px-4 text-xs">
+            {showFlows ? "Hide" : "Show"} all deposits & withdrawals ({capitalInfo.flows.length})
+          </button>
+          {showFlows && (
+            <div className="mt-2 overflow-x-auto">
+              <table className="w-full min-w-[420px] text-[12.5px]">
+                <thead>
+                  <tr className="bg-surface-alt text-left text-[11px] font-bold uppercase tracking-wide text-body">
+                    <th className="px-3 py-2.5 first:rounded-l-xl">Date</th>
+                    <th className="px-3 py-2.5 first:rounded-l-xl">Time ({data?.tz.toUpperCase()})</th>
+                    <th className="px-3 py-2.5 first:rounded-l-xl">Type</th>
+                    <th className="px-3 py-2.5 text-right last:rounded-r-xl">Amount</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {capitalInfo.flows.map((f, i) => (
+                    <tr key={i} className="border-b border-border transition-colors hover:bg-surface-alt/50">
+                      <td className="px-3 py-2.5">{f.date}</td>
+                      <td className="px-3 py-2.5">{f.time}</td>
+                      <td className="px-3 py-2.5">
+                        <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${f.type === "deposit" ? "bg-emerald-500/10 text-emerald-600" : "bg-red-500/10 text-red-600"}`}>
+                          {f.type === "deposit" ? "Deposit" : "Withdrawal"}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-semibold" style={{ color: f.type === "deposit" ? GREEN : RED }}>
+                        {f.type === "deposit" ? "+" : "-"}{money(f.amount)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </Panel>
+        )}
 
         <div className="pb-2 text-center text-[11px] text-muted">
           Source: Delta Exchange wallet ledger — cashflow + settlement + funding = PnL, commission = charges (broker fee + GST shown separately). Amounts in {sym}.
         </div>
       </div>
     </>
+  );
+}
+
+// 3D pie: SVG ellipse top faces + extruded front wall, hover lifts a slice
+function Pie3D({ labels, values, colors, money }: { labels: string[]; values: number[]; colors: string[]; money: (v: number, d?: number) => string }) {
+  const [hover, setHover] = useState<number | null>(null);
+  const cx = 210, cy = 150, rx = 160, ry = 84, depth = 30;
+  // a pie can't draw a negative slice: losing weekdays get a thin sliver, the legend shows the real value
+  const sizes = values.map((v) => (v > 0 ? v : 0));
+  const sum = sizes.reduce((a, b) => a + b, 0);
+  const floor = sum > 0 ? sum * 0.012 : 1;
+  const eff = sizes.map((v) => (v > 0 ? v : floor));
+  const total = eff.reduce((a, b) => a + b, 0);
+  const pt = (a: number, dy = 0): [number, number] => [cx + rx * Math.cos(a), cy + ry * Math.sin(a) + dy];
+  const f = (n: number) => n.toFixed(2);
+  let acc = -Math.PI / 2;
+  const slices = eff.map((v, i) => {
+    const a0 = acc, a1 = acc + (v / total) * Math.PI * 2;
+    acc = a1;
+    return { i, a0, a1, mid: (a0 + a1) / 2 };
+  });
+  const norm = (a: number) => ((a % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+  // front-facing part of a slice's rim: angles in (0, π) → sin > 0 (SVG y points down)
+  const wallPath = (a0: number, a1: number) => {
+    const segs: [number, number][] = [];
+    const n0 = norm(a0), span = a1 - a0;
+    const end = n0 + span;
+    // intersect [n0, end] with [0, π] and [2π, 3π]
+    for (const [lo, hi] of [[0, Math.PI], [Math.PI * 2, Math.PI * 3]]) {
+      const s0 = Math.max(n0, lo), s1 = Math.min(end, hi);
+      if (s1 - s0 > 1e-6) segs.push([s0, s1]);
+    }
+    return segs.map(([s0, s1]) => {
+      const [x0, y0] = pt(s0), [x1, y1] = pt(s1);
+      const large = s1 - s0 > Math.PI ? 1 : 0;
+      return `M${f(x0)},${f(y0)} A${rx},${ry} 0 ${large} 1 ${f(x1)},${f(y1)} L${f(x1)},${f(y1 + depth)} A${rx},${ry} 0 ${large} 0 ${f(x0)},${f(y0 + depth)} Z`;
+    }).join(" ");
+  };
+  const top = (a0: number, a1: number) => {
+    const [x0, y0] = pt(a0), [x1, y1] = pt(a1);
+    const large = a1 - a0 > Math.PI ? 1 : 0;
+    if (a1 - a0 >= Math.PI * 2 - 1e-6) return `M${cx - rx},${cy} A${rx},${ry} 0 1 1 ${cx + rx},${cy} A${rx},${ry} 0 1 1 ${cx - rx},${cy} Z`;
+    return `M${cx},${cy} L${f(x0)},${f(y0)} A${rx},${ry} 0 ${large} 1 ${f(x1)},${f(y1)} Z`;
+  };
+  const active = hover != null ? hover : null;
+  return (
+    <div className="flex flex-col items-center gap-3 sm:flex-row sm:items-center">
+      <svg viewBox={`0 0 ${cx * 2} ${cy + ry + depth + 24}`} className="w-full max-w-[420px] shrink-0" role="img" aria-label="Weekday PnL 3D pie">
+        <defs>
+          <radialGradient id="pie3dShine" cx="35%" cy="25%" r="85%">
+            <stop offset="0%" stopColor="#fff" stopOpacity="0.38" />
+            <stop offset="60%" stopColor="#fff" stopOpacity="0.04" />
+            <stop offset="100%" stopColor="#000" stopOpacity="0.14" />
+          </radialGradient>
+          <filter id="pie3dShadow" x="-20%" y="-20%" width="140%" height="160%"><feGaussianBlur stdDeviation="9" /></filter>
+        </defs>
+        <ellipse cx={cx} cy={cy + depth + 10} rx={rx * 0.96} ry={ry * 0.8} fill="#000" opacity="0.28" filter="url(#pie3dShadow)" />
+        {slices.map((s) => {
+          const lift = active === s.i ? -9 : 0;
+          const dx = active === s.i ? Math.cos(s.mid) * 6 : 0;
+          const dy = active === s.i ? Math.sin(s.mid) * 3 + lift : 0;
+          return (
+            <g key={s.i} style={{ transform: `translate(${dx}px, ${dy}px)`, transition: "transform .25s cubic-bezier(.22,1,.36,1)", cursor: "pointer" }}
+              onMouseEnter={() => setHover(s.i)} onMouseLeave={() => setHover(null)}>
+              <path d={wallPath(s.a0, s.a1)} fill={colors[s.i % colors.length]} style={{ filter: "brightness(0.68)" }} />
+              <path d={top(s.a0, s.a1)} fill={colors[s.i % colors.length]} stroke="var(--nx-card)" strokeWidth="1.5" strokeLinejoin="round" />
+              <path d={top(s.a0, s.a1)} fill="url(#pie3dShine)" pointerEvents="none" />
+              {eff[s.i] / total > 0.07 && (() => {
+                const lx = cx + rx * 0.62 * Math.cos(s.mid), ly = cy + ry * 0.62 * Math.sin(s.mid);
+                return <text x={lx} y={ly + 4} textAnchor="middle" fontSize="12" fontWeight="700" fill="#fff" pointerEvents="none">{values[s.i] > 0 ? `${((eff[s.i] / total) * 100).toFixed(0)}%` : ""}</text>;
+              })()}
+            </g>
+          );
+        })}
+      </svg>
+      <div className="grid w-full gap-1.5 text-[13px]">
+        {labels.map((l, i) => (
+          <div key={l} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}
+            className={`flex items-center justify-between gap-3 rounded-lg px-2.5 py-1 transition-colors ${hover === i ? "bg-surface-alt" : ""}`}>
+            <span className="flex items-center gap-2 text-body"><span className="h-2.5 w-2.5 rounded-full" style={{ background: colors[i % colors.length] }} />{l}</span>
+            <span className="font-semibold tabular-nums" style={{ color: pnlColor(values[i]) }}>{money(values[i])}</span>
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -1091,10 +1312,84 @@ function Toggle({ options, value, onChange }: { options: [string, string][]; val
   );
 }
 
-function Info({ label, value }: { label: string; value: string }) {
+function Info({ label, value, tone }: { label: string; value: string; tone?: "success" | "danger" }) {
+  const color = tone === "success" ? GREEN : tone === "danger" ? RED : undefined;
   return (
-    <div className="flex items-start justify-between gap-2 border-b border-dashed border-border py-1.5 text-left text-[12.5px] last:border-0">
-      <span className="font-semibold text-body">{label}</span> <span className="text-right font-semibold tabular-nums text-heading">{value}</span>
+    <div className="flex items-start justify-between gap-2 border-b border-dashed border-border py-2 text-left text-[13px] last:border-0">
+      <span className="text-body">{label}</span> <span className="text-right font-semibold tabular-nums text-heading" style={color ? { color } : undefined}>{value}</span>
+    </div>
+  );
+}
+
+function dayAside(iso: string) {
+  if (!iso) return <span className="text-[12px] text-muted">No data yet</span>;
+  const d = parseDate(iso);
+  return (
+    <>
+      <div className="text-[13px] font-semibold text-heading">{d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}</div>
+      <div className="text-[11.5px] font-medium text-muted">{d.toLocaleDateString("en-US", { weekday: "long" })}</div>
+    </>
+  );
+}
+
+function Kpi({ icon, label, hint, sub, tone, bar, aside, children }: { aside?: React.ReactNode; icon?: string; label: string; hint?: string; sub?: string; tone?: "success" | "danger"; bar?: number; children: React.ReactNode }) {
+  const color = tone === "success" ? GREEN : tone === "danger" ? RED : undefined;
+  return (
+    <div title={hint} className="nx-stat-card relative flex items-center gap-3 overflow-hidden rounded-2xl border border-border bg-card px-4 py-3.5 shadow-theme-xs">
+      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[20px]" style={{ background: (color ?? "#0e9bb0") + "1a" }}>{icon}</span>
+      <div className="min-w-0">
+        <div className="truncate text-[11.5px] font-semibold uppercase tracking-[0.06em] text-muted">{label}</div>
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <span className="font-heading text-[1.1rem] font-bold leading-tight tabular-nums text-heading" style={color ? { color } : undefined}>{children}</span>
+          {sub && <span className="text-[12px] font-semibold tabular-nums" style={color ? { color } : undefined}>{sub}</span>}
+        </div>
+      </div>
+      {aside && <div className="ml-auto shrink-0 pl-2 text-right">{aside}</div>}
+      {bar !== undefined && (
+        <span className="absolute inset-x-0 bottom-0 h-[3px] bg-border">
+          <span className="block h-full rounded-r-full" style={{ width: `${Math.min(Math.max(bar, 0), 100)}%`, background: color ?? "#0e9bb0" }} />
+        </span>
+      )}
+    </div>
+  );
+}
+
+function PeakCard({ className = "", gainPct = null, peak, peakDate, current, dd, ddPct, money }: { className?: string; gainPct?: number | null; peak: number; peakDate: string; current: number; dd: number; ddPct: number; money: (v: number, d?: number) => string }) {
+  const atPeak = dd <= 0;
+  const curPct = peak > 0 ? Math.min(Math.max((current / peak) * 100, 0), 100) : 0;
+  return (
+    <div title={`Current capital is ${curPct.toFixed(1)}% of peak`} className={`nx-stat-card relative flex items-center gap-3 overflow-hidden rounded-2xl border border-border bg-card px-4 pb-4 pt-3.5 shadow-theme-xs ${className}`}>
+      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-[20px]">⛰️</span>
+      <div className="min-w-0">
+        <div className="truncate text-[11.5px] font-semibold uppercase tracking-[0.06em] text-muted">Peak capital{peakDate ? ` · ${peakDate}` : ""}</div>
+        <div className="flex items-baseline gap-2">
+          <span className="font-heading text-[1.1rem] font-bold leading-tight tabular-nums" style={{ color: GREEN }}>{money(peak, 0)}</span>
+          {gainPct != null && <span className="text-[12px] font-semibold tabular-nums" style={{ color: gainPct >= 0 ? GREEN : RED }}>{gainPct >= 0 ? "+" : ""}{gainPct.toFixed(2)}%</span>}
+        </div>
+      </div>
+      <div className="ml-auto shrink-0 pl-2 text-right">
+        {peak > 0 ? (atPeak ? (
+          <div className="text-[12px] font-semibold" style={{ color: GREEN }}>At peak ✓</div>
+        ) : (
+          <>
+            <div className="text-[12px] font-medium text-muted">Below peak</div>
+            <div className="whitespace-nowrap text-[16px] font-bold tabular-nums" style={{ color: RED }}>-{money(dd)} <span className="text-[12.5px] font-semibold">(-{ddPct.toFixed(2)}%)</span></div>
+          </>
+        )) : <div className="text-[12px] text-muted">No data yet</div>}
+      </div>
+      <span className="absolute inset-x-0 bottom-0 flex h-[4px] bg-border">
+        <span className="h-full" style={{ width: `${curPct}%`, background: GREEN }} />
+        {!atPeak && <span className="h-full" style={{ width: `${100 - curPct}%`, background: RED + "88" }} />}
+      </span>
+    </div>
+  );
+}
+
+function StatGroup({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="nx-stat-card rounded-xl border border-border bg-card px-4 pb-1 pt-3 shadow-theme-xs">
+      <div className="mb-1 text-[11.5px] font-semibold uppercase tracking-[0.06em] text-muted">{title}</div>
+      {children}
     </div>
   );
 }
@@ -1188,50 +1483,157 @@ function Empty() {
 }
 
 type BreakupRows = Record<string, Record<string, { pnl: number; charges: number }>>;
-function BreakupTable({ columns, rows, short }: { columns: string[]; rows: BreakupRows; short: (v: number) => string }) {
-  const years = Object.keys(rows).sort();
-  if (years.length === 0) return <Empty />;
-  const kinds: { key: "pnl" | "charges" | "net"; label: string }[] = [
-    { key: "pnl", label: "PnL" },
-    { key: "charges", label: "Charges" },
-    { key: "net", label: "Net (after charges)" },
-  ];
-  const cellCls = "border border-border px-2.5 py-2";
+// Hover card for a breakup cell — same look & behaviour as the scanner backtest page's MonthTip: card
+// opens above (below when short of room), small grace period so the pointer can move onto it, and the
+// hovered value bounces. Portalled so the table's scroll box can't clip it.
+const BREAKUP_TIP_STYLES = `
+@keyframes pnl-bounce {
+  0% { transform: translateY(0) scale(1); }
+  30% { transform: translateY(-5px) scale(1.07); }
+  55% { transform: translateY(0) scale(1); }
+  72% { transform: translateY(-2px) scale(1.02); }
+  86% { transform: translateY(0) scale(1); }
+  94% { transform: translateY(-0.5px); }
+  100% { transform: translateY(0) scale(1); }
+}
+.pnl-bounce { display: inline-flex; transform-origin: center bottom; }
+.pnl-tip-trigger:hover .pnl-bounce, .pnl-tip-trigger:focus-visible .pnl-bounce { animation: pnl-bounce .9s cubic-bezier(.33, .9, .45, 1) .1s both; }
+@media (prefers-reduced-motion: reduce) { .pnl-tip-trigger:hover .pnl-bounce, .pnl-tip-trigger:focus-visible .pnl-bounce { animation: none; } }
+`;
+
+function BreakupTip({ label, headline, lines, block, children }: {
+  block?: boolean; label: string; headline?: { text: string; color?: string };
+  lines: { k: string; v: string; color?: string; bold?: boolean }[]; children: ReactNode;
+}) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const hideTimer = useRef<number | null>(null);
+  const [pos, setPos] = useState<{ left: number; top: number; below: boolean } | null>(null);
+  const cancelHide = () => {
+    if (hideTimer.current !== null) { window.clearTimeout(hideTimer.current); hideTimer.current = null; }
+  };
+  const show = () => {
+    cancelHide();
+    const r = ref.current?.getBoundingClientRect();
+    if (!r) return;
+    const below = r.top < 190; // not enough room above: open below the value
+    const left = Math.min(Math.max(r.left + r.width / 2, 145), window.innerWidth - 145);
+    setPos({ left, top: below ? r.bottom + 6 : r.top - 6, below });
+  };
+  const scheduleHide = () => { cancelHide(); hideTimer.current = window.setTimeout(() => setPos(null), 160); };
+  useEffect(() => () => cancelHide(), []);
   return (
-    <div className="overflow-x-auto rounded-xl border border-border">
-      <table className="w-full border-collapse text-[12px]">
-        <thead>
-          <tr>
-            {["Year", "", ...columns, "Total"].map((c, i) => (
-              <th key={`${c}${i}`} className={`${cellCls} bg-surface-alt text-left text-[11px] font-bold uppercase tracking-wide text-body`}>{c}</th>
+    <span ref={ref} tabIndex={0} onMouseEnter={show} onMouseLeave={scheduleHide} onFocus={show} onBlur={scheduleHide}
+      className={`pnl-tip-trigger ${block ? "block w-full" : "inline-block"} rounded outline-none focus-visible:ring-2 focus-visible:ring-primary/40`}>
+      {children}
+      {pos && createPortal(
+        <div role="tooltip" onMouseEnter={cancelHide} onMouseLeave={scheduleHide}
+          className="fixed z-[70] w-[270px] rounded-xl border border-border bg-card p-3 text-left shadow-[0_18px_40px_-16px_rgba(1,19,22,0.45)]"
+          style={{ left: pos.left, top: pos.top, transform: `translate(-50%, ${pos.below ? "0" : "-100%"})` }}>
+          <div className="mb-2 flex items-center justify-between border-b border-border pb-2">
+            <span className="font-heading text-[13px] font-bold text-heading">{label}</span>
+            {headline && <span className="font-heading text-[13px] font-bold tabular-nums" style={headline.color ? { color: headline.color } : undefined}>{headline.text}</span>}
+          </div>
+          <dl className="space-y-1.5 text-[12px] tabular-nums">
+            {lines.map((l) => (
+              <div key={l.k} className="flex items-center justify-between gap-4">
+                <dt className="whitespace-nowrap text-muted">{l.k}</dt>
+                <dd className={`whitespace-nowrap ${l.bold ? "font-bold" : "font-semibold"}`} style={l.color ? { color: l.color } : undefined}>{l.v}</dd>
+              </div>
             ))}
-          </tr>
-        </thead>
-        <tbody>
-          {years.map((y) =>
-            kinds.map((k, ki) => (
-              <tr key={`${y}-${k.key}`} className={`transition-colors hover:bg-surface-alt/50 ${k.key === "net" ? "bg-primary/5" : ""}`}>
-                {ki === 0 && <td rowSpan={kinds.length} className={`${cellCls} font-semibold`}>{y}</td>}
-                <td className={`${cellCls} whitespace-nowrap text-muted ${k.key === "net" ? "font-semibold text-heading" : ""}`}>{k.label}</td>
-                {[...columns, "Total"].map((c) => {
-                  const cell = rows[y][c] ?? { pnl: 0, charges: 0 };
-                  const v = k.key === "pnl" ? cell.pnl : k.key === "charges" ? -cell.charges : cell.pnl - cell.charges;
-                  return (
-                    <td
-                      key={c}
-                      className={`${cellCls} text-[14px] ${k.key === "net" || c === "Total" ? "font-semibold" : ""}`}
-                      style={{ color: k.key === "charges" ? (v ? RED : undefined) : pnlColor(v) }}
-                      title={v.toFixed(2)}
-                    >
-                      {short(v)}
-                    </td>
-                  );
-                })}
-              </tr>
-            )),
-          )}
-        </tbody>
-      </table>
+          </dl>
+        </div>,
+        document.body,
+      )}
+    </span>
+  );
+}
+
+// Year × (month | weekday) table in the scanner "Monthly Breakup" style: net value + % of capital in
+// each cell, hover shows PnL, charges and net PnL.
+function BreakupTable({ columns, rows, short, money, pct, noun }: {
+  columns: string[]; rows: BreakupRows; short: (v: number) => string;
+  money: (v: number, d?: number) => string; pct: (v: number) => number; noun: string;
+}) {
+  const years = Object.keys(rows).sort().reverse();
+  if (years.length === 0) return <Empty />;
+  const th = "border-b-2 border-border px-2.5 pb-2.5 pt-1 text-[11px] font-bold uppercase tracking-[0.08em] text-muted";
+  const sign = (v: number) => (v > 0 ? "+" : "");
+  const net = (c: { pnl: number; charges: number }) => c.pnl - c.charges;
+  const cells = years.flatMap((y) => columns.map((c) => ({ y, c, cell: rows[y][c] })).filter((x) => x.cell && (x.cell.pnl !== 0 || x.cell.charges !== 0)));
+  const best = cells.reduce<(typeof cells)[number] | null>((b, x) => (!b || net(x.cell) > net(b.cell) ? x : b), null);
+  const worst = cells.reduce<(typeof cells)[number] | null>((w, x) => (!w || net(x.cell) < net(w.cell) ? x : w), null);
+  const positive = cells.filter((x) => net(x.cell) > 0).length;
+  const tipLines = (cell: { pnl: number; charges: number }) => {
+    const n = net(cell);
+    return [
+      { k: "PnL", v: `${sign(cell.pnl)}${money(cell.pnl)}`, color: pnlColor(cell.pnl) },
+      { k: "Charges", v: cell.charges ? `-${money(cell.charges)}` : money(0), color: cell.charges ? RED : undefined },
+      { k: "Net PnL", v: `${sign(n)}${money(n)}`, color: pnlColor(n), bold: true },
+    ];
+  };
+  return (
+    <div>
+      <style>{BREAKUP_TIP_STYLES}</style>
+      <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px] text-muted">
+        <span>Net PnL (after charges) and % of capital · hover a value for PnL, charges and net PnL</span>
+        {best && <span className="border-l border-border pl-4">▲ Best <b className="text-heading">{best.c} {best.y}</b> <b className="tabular-nums" style={{ color: GREEN }}>{sign(net(best.cell))}{pct(net(best.cell)).toFixed(2)}%</b></span>}
+        {worst && net(worst.cell) < 0 && <span className="border-l border-border pl-4">▼ Worst <b className="text-heading">{worst.c} {worst.y}</b> <b className="tabular-nums" style={{ color: RED }}>{pct(net(worst.cell)).toFixed(2)}%</b></span>}
+        {cells.length > 0 && <span className="border-l border-border pl-4"><b className="tabular-nums text-heading">{positive}</b>/{cells.length} {noun} positive</span>}
+      </div>
+      <div className="overflow-x-auto [scrollbar-width:thin]">
+        <table className={`w-full table-fixed border-separate border-spacing-0 text-[13px] ${columns.length > 7 ? "min-w-[1100px]" : "min-w-[720px]"}`}>
+          <colgroup>
+            <col style={{ width: 72 }} />
+            {columns.map((c) => <col key={c} />)}
+            <col style={{ width: 120 }} />
+          </colgroup>
+          <thead>
+            <tr>
+              <th className={`${th} text-left`}>Year</th>
+              {columns.map((c) => <th key={c} className={`${th} text-center`}>{c}</th>)}
+              <th className={`${th} text-right`}>Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            {years.map((y) => {
+              const total = rows[y]["Total"] ?? { pnl: 0, charges: 0 };
+              const tn = net(total);
+              return (
+                <tr key={y}>
+                  <td className="border-b border-border px-2.5 py-3 align-middle font-heading text-[15px] font-bold text-heading"><span className="border-l-2 border-primary pl-2">{y}</span></td>
+                  {columns.map((c) => {
+                    const cell = rows[y][c] ?? { pnl: 0, charges: 0 };
+                    const on = cell.pnl !== 0 || cell.charges !== 0;
+                    const n = net(cell);
+                    return (
+                      <td key={c} className="border-b border-border px-2 py-2.5 text-center align-middle">
+                        {on ? (
+                          <BreakupTip label={`${c} ${y}`} headline={{ text: `${sign(pct(n))}${pct(n).toFixed(2)}%`, color: pnlColor(n) }} lines={tipLines(cell)}>
+                            <span className="pnl-bounce cursor-default flex-col items-center leading-tight" style={{ color: pnlColor(n) }}>
+                              <span className="inline-flex items-center gap-0.5 font-heading text-[14px] font-bold tabular-nums underline decoration-dotted decoration-1 underline-offset-4"><span className="text-[9px] no-underline" aria-hidden="true">{n >= 0 ? "▲" : "▼"}</span>{short(Math.abs(n))}</span>
+                              <span className="text-[11.5px] font-semibold tabular-nums">{sign(pct(n))}{pct(n).toFixed(2)}%</span>
+                            </span>
+                          </BreakupTip>
+                        ) : (
+                          <span className="font-heading text-[15px] font-semibold text-muted" aria-label="No trades">0</span>
+                        )}
+                      </td>
+                    );
+                  })}
+                  <td className="border-b border-border px-2.5 py-2.5 text-right align-middle">
+                    <BreakupTip label={`${y} total`} headline={{ text: `${sign(pct(tn))}${pct(tn).toFixed(2)}%`, color: pnlColor(tn) }} lines={tipLines(total)}>
+                      <span className="pnl-bounce cursor-default flex-col items-end leading-tight" style={{ color: pnlColor(tn) }}>
+                        <span className="font-heading text-[14.5px] font-extrabold tabular-nums">{sign(tn)}{short(tn)}</span>
+                        <span className="text-[11.5px] font-semibold tabular-nums">{sign(pct(tn))}{pct(tn).toFixed(2)}%</span>
+                      </span>
+                    </BreakupTip>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
@@ -1245,7 +1647,7 @@ function YearHeatmap(props: HeatmapProps) {
   return <YearHeatmapGrid {...props} hover={hover} setHover={setHover} />;
 }
 function YearHeatmapGrid({ year, entries, posMax, negMin, money, hover, setHover }: HeatmapProps & { hover: HeatHover; setHover: (h: HeatHover) => void }) {
-  const cell = 14, gap = 3, monthGap = 12, left = 30, top = 20;
+  const cell = 12, gap = 3, monthGap = 26, left = 30, top = 20;
   const mix = (a: number[], b: number[], t: number) => `rgb(${a.map((x, i) => Math.round(x + (b[i] - x) * t)).join(",")})`;
   const color = (v: number | undefined) => {
     if (v === undefined) return "transparent";
@@ -1262,14 +1664,14 @@ function YearHeatmapGrid({ year, entries, posMax, negMin, money, hover, setHover
     const days = new Date(year, m + 1, 0).getDate();
     const offset = first.getDay();
     const weeks = Math.ceil((days + offset) / 7);
-    monthLabels.push(<text key={`m${m}`} x={x0} y={12} fontSize={12} fill="var(--nx-muted)">{MONTHS[m]}</text>);
+    monthLabels.push(<text key={`m${m}`} x={x0} y={12} fontSize={8.5} fill="var(--nx-muted)">{MONTHS[m]}</text>);
     for (let dd = 1; dd <= days; dd++) {
       const idx = dd - 1 + offset;
       const col = Math.floor(idx / 7), row = idx % 7;
       const iso = toIso(new Date(year, m, dd));
       const v = entries.get(iso)?.value;
       cells.push(
-        <rect key={iso} x={x0 + col * (cell + gap)} y={top + row * (cell + gap)} width={cell} height={cell} rx={2}
+        <rect key={iso} x={x0 + col * (cell + gap)} y={top + row * (cell + gap)} width={cell} height={cell} rx={1.5}
           fill={color(v)} stroke={hover?.iso === iso ? "var(--nx-primary)" : v === undefined ? "var(--nx-border)" : "none"}
           style={{ cursor: "pointer" }}
           onMouseEnter={(ev) => setHover({ iso, x: ev.clientX, y: ev.clientY })}
@@ -1284,10 +1686,10 @@ function YearHeatmapGrid({ year, entries, posMax, negMin, money, hover, setHover
   return (
     <div>
       <div className="mb-1 text-[13px] font-semibold text-heading">{year}</div>
-      <svg width={x0} height={top + 7 * (cell + gap)}>
+      <svg viewBox={`0 0 ${x0 - monthGap} ${top + 7 * (cell + gap)}`} width="100%" style={{ display: "block", maxWidth: "100%", height: "auto" }}>
         {monthLabels}
         {["S", "M", "T", "W", "T", "F", "S"].map((l, r) => (
-          <text key={r} x={10} y={top + r * (cell + gap) + 11} fontSize={10} fill="var(--nx-muted)">{l}</text>
+          <text key={r} x={10} y={top + r * (cell + gap) + 10.5} fontSize={7.5} fill="var(--nx-muted)">{l}</text>
         ))}
         {cells}
       </svg>
@@ -1371,17 +1773,17 @@ function MonthCalendar({ year, month, onChange, years, values, charges, drawdown
         ) : (
           <>
             <div className="mb-1 flex items-baseline justify-between gap-1 border-b border-body/10 pb-1">
-              <span className="text-muted">Day PnL</span>
-              <span className="text-right text-[14px] font-bold leading-tight" style={{ color: pnlColor(v) }}>
-                {signed(v)}
-                {pct(v) && <span className="block text-[10px] font-normal">{pct(v).trim()}</span>}
+              <span className="font-semibold text-muted">Net PnL</span>
+              <span className="whitespace-nowrap text-right text-[14px] font-bold leading-tight" style={{ color: pnlColor(v - c) }}>
+                {signed(v - c)}
+                {pct(v - c) && <span className="ml-1 text-[10px] font-normal">{pct(v - c).trim()}</span>}
               </span>
             </div>
-            <CalRow label="Charges" value={c > 0 ? `-${money(c)}` : money(0)} color={RED} />
-            <CalRow label="Net" value={signed(v - c)} color={pnlColor(v - c)} />
-            <CalRow label="Drawdown" value={dd < 0 ? money(dd) : "At peak"} color={dd < 0 ? RED : GREEN} />
+            <CalRow label="Day PnL" value={signed(v)} color={pnlColor(v)} pct={pct(v)} />
+            <CalRow label="Charges" value={c > 0 ? `-${money(c)}` : money(0)} color={RED} pct={c > 0 ? pct(-c) : ""} />
+            <CalRow label="Drawdown" value={dd < 0 ? money(dd) : "At peak"} color={dd < 0 ? RED : GREEN} pct={dd < 0 ? pct(dd) : ""} />
             <div className="mt-auto border-t border-body/10 pt-1">
-              <CalRow label="Month so far" value={signed(running)} color={pnlColor(running)} />
+              <CalRow label="Month so far" value={signed(running)} color={pnlColor(running)} pct={pct(running)} />
             </div>
           </>
         )}
@@ -1418,21 +1820,29 @@ function MonthCalendar({ year, month, onChange, years, values, charges, drawdown
         {cells}
       </div>
       <div className="mt-3 text-[11px] text-muted">
-        Day PnL = that day's profit/loss before charges · Charges = broker fee + GST · Net = Day PnL − Charges ·
+        Net PnL = Day PnL − Charges · Day PnL = that day's profit/loss before charges · Charges = broker fee + GST ·
         Drawdown = how far total Net PnL (after charges) is below its highest point so far · Month so far = running total for this month (before charges)
       </div>
     </div>
   );
 }
-function CalRow({ label, value, color }: { label: string; value: string; color?: string }) {
+function CalRow({ label, value, color, pct }: { label: string; value: string; color?: string; pct?: string }) {
   return (
     <div className="flex items-center justify-between gap-1 leading-5">
       <span className="text-muted">{label}</span>
-      <span className="font-semibold" style={color ? { color } : undefined}>{value}</span>
+      <span className="whitespace-nowrap font-semibold" style={color ? { color } : undefined}>{value}{pct && <span className="ml-1 text-[10px] font-normal">{pct.trim()}</span>}</span>
     </div>
   );
 }
-function SummaryChip({ label, value, color }: { label: string; value: string; color?: string }) {
+function SummaryChip({ label, value, color, inline }: { label: string; value: string; color?: string; inline?: boolean }) {
+  if (inline) {
+    return (
+      <div className="flex items-center gap-2 whitespace-nowrap rounded-xl border border-border bg-card px-3 py-1.5 transition-all duration-300 hover:-translate-y-0.5 hover:border-primary/40">
+        <span className="text-[10.5px] uppercase tracking-wide text-muted">{label}</span>
+        <span className="text-[13px] font-bold tabular-nums text-heading" style={color ? { color } : undefined}>{value}</span>
+      </div>
+    );
+  }
   return (
     <div className="rounded-xl border border-border bg-card px-3.5 py-2 transition-all duration-300 hover:-translate-y-0.5 hover:border-primary/40">
       <div className="text-[10px] uppercase tracking-wide text-muted">{label}</div>

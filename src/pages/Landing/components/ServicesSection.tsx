@@ -5,13 +5,13 @@ import { Reveal, ScrollFill } from "./Common";
 
 const SERVICES: { title: string; text: string; icon: ReactNode }[] = [
   {
-    title: "Business Strategy",
-    text: "Roadmaps and market positioning that turn goals into clear, achievable plans.",
+    title: "Strategy Builder",
+    text: "Say exactly what you mean: which strike, what time, how much loss is too much, and when to try again. No code, just choices.",
     icon: <path d="M3 3v18h18M7 15l4-4 3 3 6-6" />,
   },
   {
-    title: "Digital Solutions",
-    text: "Websites, apps and automation that modernise how your team works.",
+    title: "Backtest Engine",
+    text: "Send your strategy back in time. See the good months, the ugly weeks, the deepest fall and what charges quietly took away.",
     icon: (
       <>
         <rect x="3" y="4" width="18" height="12" rx="2" />
@@ -20,8 +20,8 @@ const SERVICES: { title: string; text: string; icon: ReactNode }[] = [
     ),
   },
   {
-    title: "Financial Advisory",
-    text: "Budgeting, forecasting and investment guidance to keep growth sustainable.",
+    title: "Momentum Investing",
+    text: "Let price strength build the shortlist. Score stocks with your own formula, rebalance on schedule and compare with an index.",
     icon: (
       <>
         <circle cx="12" cy="12" r="9" />
@@ -30,8 +30,8 @@ const SERVICES: { title: string; text: string; icon: ReactNode }[] = [
     ),
   },
   {
-    title: "Team Building",
-    text: "Hiring, training and culture programmes that build high-performing teams.",
+    title: "Algo Execution",
+    text: "Your entry, stop loss, trailing and exit rules, carried out by software on NSE and crypto options, in your own account.",
     icon: (
       <>
         <circle cx="9" cy="8" r="3.5" />
@@ -107,9 +107,9 @@ export default function ServicesSection() {
       <div className="container">
         <div className="section-head center">
           <Reveal as="span" className="eyebrow">
-            What We Do
+            Your Trading Toolkit
           </Reveal>
-          <ScrollFill text="Services Built For Modern Businesses" />
+          <ScrollFill text="Everything You Need To Test And Automate Your Strategy" />
         </div>
         <div ref={gridRef} className={`grid-4 service-stack ${stacked ? "stacked" : ""} ${spread ? "spread" : ""}`}>
           {SERVICES.map((s, i) => {
@@ -123,8 +123,8 @@ export default function ServicesSection() {
                 </div>
                 <h3>{s.title}</h3>
                 <p>{s.text}</p>
-                <a href="#" className="link-arrow">
-                  Read More <span>→</span>
+                <a href="#projects" className="link-arrow">
+                  How it works <span>→</span>
                 </a>
                 <span className="card-num">{String(i + 1).padStart(2, "0")}</span>
               </>

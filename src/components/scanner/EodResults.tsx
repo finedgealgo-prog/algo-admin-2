@@ -9,7 +9,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   ArrowDown, ArrowUp, ArrowUpDown, Banknote, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, CircleDollarSign,
-  Info, ListOrdered, PieChart, Rocket, Search, ShoppingCart, Wallet,
+  AlertTriangle, Info, ListOrdered, PieChart, Rocket, Search, ShoppingCart, Wallet,
 } from "lucide-react";
 import Select from "../form/Select";
 import { ScannerSectionHead } from "./BacktestResultsOverview";
@@ -19,6 +19,7 @@ export type EodStock = {
   rank: number;
   universe: string;
   symbol: string;
+  company_name?: string;
   sector: string;
   last_price: number;
   score: number;
@@ -65,7 +66,7 @@ type Col<Row> = {
   cell: (r: Row) => ReactNode;
 };
 
-function EodTable<Row extends { symbol: string; sector: string; rank: number }>({
+function EodTable<Row extends { symbol: string; company_name?: string; sector: string; rank: number }>({
   rows, cols, toolbar, rowClass, emptyText,
 }: {
   rows: Row[];
@@ -81,7 +82,7 @@ function EodTable<Row extends { symbol: string; sector: string; rank: number }>(
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const list = q ? rows.filter((r) => `${r.symbol} ${r.sector}`.toLowerCase().includes(q)) : rows;
+    const list = q ? rows.filter((r) => `${r.company_name ?? ""} ${r.symbol} ${r.sector}`.toLowerCase().includes(q)) : rows;
     const col = cols.find((c) => c.key === sort.key);
     if (!col?.sort) return list;
     const dir = sort.dir === "asc" ? 1 : -1;
@@ -211,17 +212,19 @@ function RankBadge({ rank, inPortfolio }: { rank: number; inPortfolio?: boolean 
   );
 }
 
-function StockCell({ symbol, sector, universe }: { symbol: string; sector: string; universe?: string }) {
+/** the stock's name (the symbol is not shown); the sector has its own column */
+function StockCell({ name, universe }: { name: string; universe?: string }) {
   return (
     <div className="min-w-0">
-      <div className="font-heading text-[13.5px] font-bold text-heading">{symbol}</div>
-      <div className="truncate text-[11.5px] text-muted">
-        {sector || "—"}
-        {universe ? <span className="ml-1.5 rounded bg-primary/10 px-1.5 py-px text-[10.5px] font-semibold text-primary">{universe}</span> : null}
-      </div>
+      <div className="font-heading text-[13.5px] font-bold text-heading">{name}</div>
+      {universe ? <span className="mt-0.5 inline-block rounded bg-primary/10 px-1.5 py-px text-[10.5px] font-semibold text-primary">{universe}</span> : null}
     </div>
   );
 }
+const SECTOR_COL = <Row extends { sector: string }>(): Col<Row> => ({
+  key: "sector", label: "Sector", sort: (r) => r.sector || "",
+  cell: (r) => <span className="text-body">{r.sector || "—"}</span>,
+});
 
 /** Score on a 0–100% scale: the top-ranked stock's score = 100%, the rest in proportion to it.
  * (The raw formula score has no fixed range; it is shown on hover.) */
@@ -309,7 +312,8 @@ export function EodCapitalSummary({ summary, picks, topN, reuseLeftoverCash }: {
 }
 
 // ── Investment Result ───────────────────────────────────────────────────────
-export function EodInvestmentTable({ picks, totalCapital, topScore, universeLabel, action }: {
+export function EodInvestmentTable({ picks: allPicks, totalCapital, topScore, universeLabel, action }: {
+  /** every pick; the ones that could not be bought are listed by EodSkippedStocks instead */
   picks: EodPick[];
   totalCapital: number;
   /** the universe's top score (= 100%) */
@@ -317,17 +321,17 @@ export function EodInvestmentTable({ picks, totalCapital, topScore, universeLabe
   universeLabel: (v: string) => string;
   action?: ReactNode;
 }) {
+  const picks = allPicks.filter((p) => p.qty > 0);
   const multiUniverse = new Set(picks.map((p) => p.universe)).size > 1;
   const maxAmount = picks.reduce((m, p) => Math.max(m, p.amount), 0);
   const cols: Col<EodPick>[] = [
     { key: "rank", label: "Rank", align: "center", sort: (r) => r.rank, cell: (r) => <RankBadge rank={r.rank} inPortfolio={r.qty > 0} /> },
-    { key: "symbol", label: "Stock", sort: (r) => r.symbol, cell: (r) => <StockCell symbol={r.symbol} sector={r.sector} universe={multiUniverse ? universeLabel(r.universe) : undefined} /> },
+    { key: "symbol", label: "Stock", sort: (r) => r.company_name || r.symbol, cell: (r) => <StockCell name={r.company_name || r.symbol} universe={multiUniverse ? universeLabel(r.universe) : undefined} /> },
+    SECTOR_COL(),
     { key: "last_price", label: "Last Price", align: "right", sort: (r) => r.last_price, cell: (r) => <span className="font-medium tabular-nums text-heading">{inr(r.last_price)}</span> },
     {
       key: "qty", label: "Shares to Buy", align: "right", sort: (r) => r.qty,
-      cell: (r) => r.qty > 0
-        ? <span className="font-heading font-bold tabular-nums text-heading">{r.qty.toLocaleString("en-IN")}</span>
-        : <span className="rounded-full bg-amber-500/12 px-2 py-0.5 text-[11.5px] font-semibold text-amber-600 dark:text-amber-400" title="One share costs more than the per-stock budget">Skipped</span>,
+      cell: (r) => <span className="font-heading font-bold tabular-nums text-heading">{r.qty.toLocaleString("en-IN")}</span>,
     },
     { key: "amount", label: "Amount", align: "right", sort: (r) => r.amount, cell: (r) => <span className="font-semibold tabular-nums text-heading">{r.amount > 0 ? inr(r.amount) : "—"}</span> },
     {
@@ -362,15 +366,105 @@ export function EodInvestmentTable({ picks, totalCapital, topScore, universeLabe
   );
 }
 
+// ── Skipped stocks ──────────────────────────────────────────────────────────
+/** replaced: in the top N but swapped for another stock · checked: below the top N, looked at as a
+ * replacement and turned down · unbought: picked, but not even one share could be bought */
+type Skipped = { stock: EodStock; kind: "replaced" | "checked" | "unbought"; budget: number };
+
+/** why a stock was not bought: it always comes down to what one share costs */
+export function skipReasonText(price: number, budget: number, leftover?: number, rollover?: boolean, kind: Skipped["kind"] = "unbought") {
+  if (!(price > 0)) return "No price is available for this stock, so it cannot be bought.";
+  const base = `One share costs ${inr(price)}, but each stock's budget is only ${inr(budget)}.`;
+  if (kind === "checked") {
+    return price > budget
+      ? `${base} Stock Rollover checked it as a replacement for a skipped stock, but it does not fit the budget either, so it was skipped too.`
+      : "Stock Rollover checked it as a replacement, but every slot was already filled by a better ranked stock.";
+  }
+  if (kind === "replaced") return `${base} Stock Rollover skipped it and bought the next ranked stock that fits the budget.`;
+  const cash = leftover !== undefined ? ` The cash left after buying the other stocks is ${inr(leftover)}, which is also less than one share.` : "";
+  const fix = rollover
+    ? " Stock Rollover is on, but there are not enough affordable stocks in the ranking to replace it."
+    : " Turn on Stock Rollover to buy the next ranked stock instead.";
+  return `${base}${cash}${fix}`;
+}
+const skipReason = (s: Skipped, leftover: number | undefined, rollover: boolean | undefined) =>
+  skipReasonText(s.stock.last_price, s.budget, leftover, rollover, s.kind);
+
+/** The top-ranked stocks that were not bought, each with the reason: the ones Stock Rollover swapped
+ * for a cheaper stock, and the ones whose single share did not fit. Renders nothing when all were bought. */
+export function EodSkippedStocks({ picks, stocks, topN, leftover, rollover }: {
+  picks: EodPick[];
+  /** every scored stock (any order) */
+  stocks: EodStock[];
+  /** how many stocks the portfolio is meant to hold */
+  topN: number;
+  /** cash still unspent after buying */
+  leftover?: number;
+  rollover?: boolean;
+}) {
+  const bought = new Set(picks.filter((p) => p.qty > 0).map((p) => p.symbol));
+  const budget = picks.find((p) => p.Investment)?.Investment ?? 0;
+  const picked = new Set(picks.map((p) => p.symbol));
+  // Stock Rollover reached down the ranking as far as the lowest ranked stock it bought; every stock
+  // it passed over on the way was looked at and not bought, so each one is listed with its reason
+  const reach = Math.max(topN, ...picks.map((p) => p.rank));
+  const passedOver: Skipped[] = [...stocks]
+    .filter((s) => s.rank <= reach && !picked.has(s.symbol))
+    .map((stock) => ({ stock, kind: stock.rank <= topN ? "replaced" : "checked", budget }));
+  const skipped: Skipped[] = [
+    ...passedOver,
+    // picked, but even one share could not be bought
+    ...picks.filter((p) => !bought.has(p.symbol)).map((stock): Skipped => ({ stock: stock as EodStock, kind: "unbought", budget })),
+  ].sort((a, b) => a.stock.rank - b.stock.rank);
+  if (!skipped.length) return null;
+  return (
+    <div className={SCANNER_CARD_CLS}>
+      <ScannerSectionHead
+        icon={<AlertTriangle className="size-[18px]" aria-hidden="true" />}
+        title="Skipped Stocks"
+        caption={`${skipped.length} stock${skipped.length > 1 ? "s were" : " was"} skipped, because not even one share fits the budget`}
+      />
+      <div className="overflow-x-auto [scrollbar-width:thin]">
+        <table className="w-full min-w-[820px] border-separate border-spacing-0 text-[13px]">
+          <thead>
+            <tr>
+              {[["Rank", "text-center"], ["Stock", "text-left"], ["Sector", "text-left"], ["1 Share Costs", "text-right"], ["Budget", "text-right"], ["Why it was skipped", "text-left"]].map(([label, cls]) => (
+                <th key={label} className={`bg-primary px-3 py-2 text-[12.5px] font-bold uppercase leading-5 tracking-[0.06em] text-white first:rounded-l-lg last:rounded-r-lg dark:bg-primary/85 ${cls}`}>{label}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {skipped.map((r, i) => (
+              <tr key={`${r.stock.symbol}-${r.stock.rank}`} className={i % 2 ? "bg-surface dark:bg-white/[0.03]" : "bg-card"}>
+                <td className="border-b border-border/60 px-3 py-2.5 text-center"><RankBadge rank={r.stock.rank} /></td>
+                <td className="border-b border-border/60 px-3 py-2.5 font-heading text-[13.5px] font-bold text-heading">{r.stock.company_name || r.stock.symbol}</td>
+                <td className="border-b border-border/60 px-3 py-2.5 text-body">{r.stock.sector || "—"}</td>
+                <td className="border-b border-border/60 px-3 py-2.5 text-right font-semibold tabular-nums text-heading">{inr(r.stock.last_price)}</td>
+                <td className="border-b border-border/60 px-3 py-2.5 text-right tabular-nums text-body">{inr(r.budget)}</td>
+                <td className="max-w-[380px] border-b border-border/60 px-3 py-2.5 text-[12px] leading-snug text-muted">{skipReason(r, leftover, rollover)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 // ── Score Result ────────────────────────────────────────────────────────────
-export function EodScoreTable({ stocks, topN, universeLabel }: {
+export function EodScoreTable({ stocks, topN, universeLabel, picked }: {
   stocks: EodStock[];
   topN: number;
   universeLabel: (v: string) => string;
+  /** symbols that are actually bought. Without it, the top N count as the portfolio. */
+  picked?: ReadonlySet<string>;
 }) {
   const [show, setShow] = useState<"all" | "top">("all");
   const maxScore = useMemo(() => stocks.reduce((m, s) => Math.max(m, s.score), 0), [stocks]);
-  const rows = useMemo(() => (show === "top" ? stocks.filter((s) => s.rank <= topN) : stocks), [stocks, show, topN]);
+  // a stock that was skipped (or swapped by Stock Rollover) is not in the portfolio, so the real list is used when given
+  const isPicked = (s: EodStock) => (picked ? picked.has(s.symbol) : s.rank <= topN);
+  const pickedCount = picked ? picked.size : Math.min(topN, stocks.length);
+  const rows = show === "top" ? stocks.filter(isPicked) : stocks;
   const multiUniverse = new Set(stocks.map((p) => p.universe)).size > 1;
   const ret = (key: "perf_1M" | "perf_3M" | "perf_6M" | "perf_1Y", label: string): Col<EodStock> => ({
     key, label, align: "right", hint: `Price change over ${label.replace(" Return", "")}`,
@@ -378,11 +472,12 @@ export function EodScoreTable({ stocks, topN, universeLabel }: {
     cell: (r) => <span className={`font-semibold tabular-nums ${tone(r[key])}`}>{pct(r[key])}</span>,
   });
   const cols: Col<EodStock>[] = [
-    { key: "rank", label: "Rank", align: "center", sort: (r) => r.rank, cell: (r) => <RankBadge rank={r.rank} inPortfolio={r.rank <= topN} /> },
-    { key: "symbol", label: "Stock", sort: (r) => r.symbol, cell: (r) => <StockCell symbol={r.symbol} sector={r.sector} universe={multiUniverse ? universeLabel(r.universe) : undefined} /> },
+    { key: "rank", label: "Rank", align: "center", sort: (r) => r.rank, cell: (r) => <RankBadge rank={r.rank} inPortfolio={isPicked(r)} /> },
+    { key: "symbol", label: "Stock", sort: (r) => r.company_name || r.symbol, cell: (r) => <StockCell name={r.company_name || r.symbol} universe={multiUniverse ? universeLabel(r.universe) : undefined} /> },
+    SECTOR_COL(),
     {
-      key: "status", label: "Status", align: "center", sort: (r) => (r.rank <= topN ? 0 : 1),
-      cell: (r) => r.rank <= topN
+      key: "status", label: "Status", align: "center", sort: (r) => (isPicked(r) ? 0 : 1),
+      cell: (r) => isPicked(r)
         ? <span className="rounded-full bg-primary/12 px-2 py-0.5 text-[11.5px] font-semibold text-primary">In portfolio</span>
         : <span className="text-[11.5px] text-muted">Not selected</span>,
     },
@@ -410,7 +505,7 @@ export function EodScoreTable({ stocks, topN, universeLabel }: {
       <ScannerSectionHead
         icon={<ListOrdered className="size-[18px]" aria-hidden="true" />}
         title="EOD Score Result"
-        caption={`Every stock in the universe ranked by your scoring formula. Score % = stock's score ÷ the top stock's score (top = 100%). The top ${topN} go into the portfolio.`}
+        caption={`Every stock in the universe ranked by your scoring formula. Score % = stock's score ÷ the top stock's score (top = 100%). ${picked ? `${pickedCount} stocks are bought.` : `The top ${topN} go into the portfolio.`}`}
         right={
           <span className="inline-flex items-center gap-1.5 text-[12.5px] text-muted">
             <Rocket className="size-4 text-primary" aria-hidden="true" />
@@ -425,7 +520,7 @@ export function EodScoreTable({ stocks, topN, universeLabel }: {
         toolbar={
           <div className="inline-flex rounded-lg border border-border bg-surface p-0.5" role="tablist" aria-label="Show">
             {segBtn("all", <>All stocks <span className="text-muted">({stocks.length})</span></>)}
-            {segBtn("top", <>In portfolio <span className="text-muted">({Math.min(topN, stocks.length)})</span></>)}
+            {segBtn("top", <>In portfolio <span className="text-muted">({pickedCount})</span></>)}
           </div>
         }
       />

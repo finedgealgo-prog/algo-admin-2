@@ -3,6 +3,7 @@ import PageMeta from "../../components/common/PageMeta";
 import { useSmoothScroll } from "./hooks";
 import { LandingContext } from "./LandingContext";
 import AboutSection from "./components/AboutSection";
+import AudienceSection from "./components/AudienceSection";
 import BackToTop from "./components/BackToTop";
 import BrandMarquee from "./components/BrandMarquee";
 import ChooseSection from "./components/ChooseSection";
@@ -12,6 +13,7 @@ import FaqSection from "./components/FaqSection";
 import HeroSection from "./components/HeroSection";
 import LandingFooter from "./components/LandingFooter";
 import LandingHeader from "./components/LandingHeader";
+import LiveTradingSection from "./components/LiveTradingSection";
 import NewsSection from "./components/NewsSection";
 import PortfolioSection from "./components/PortfolioSection";
 import Preloader from "./components/Preloader";
@@ -90,7 +92,7 @@ export default function Landing() {
 
   return (
     <LandingContext.Provider value={context}>
-      <PageMeta title="FinEdgeAlgo – Smart Algo Trading" description="Strategy, design and technology consulting for growing businesses." />
+      <PageMeta title="FinEdgeAlgo – Algo Trading for Indian Markets and Crypto" description="Configure strategies, backtest them on historical data and automate your own rules for Indian index options and crypto. Trading involves risk." />
       <div
         className={`landing-page ${menuOpen ? "menu-open" : ""} ${cursorActive ? "has-cursor" : ""}`}
         onClick={onClick}
@@ -103,9 +105,11 @@ export default function Landing() {
           <HeroSection />
           <BrandMarquee />
           <ServicesSection />
+          <LiveTradingSection />
           <AboutSection />
           <ChooseSection />
           <PortfolioSection />
+          <AudienceSection />
           <TestimonialsSection />
           <FaqSection />
           <PricingSection />

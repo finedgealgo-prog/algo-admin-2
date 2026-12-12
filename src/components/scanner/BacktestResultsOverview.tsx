@@ -57,7 +57,7 @@ export function ScannerSectionHead({ icon, title, caption, right }: { icon: Reac
   );
 }
 
-type Kpi = { label: string; value: string; tone?: Tone; sub?: ReactNode; icon: LucideIcon; bar?: number | null; barClass?: string };
+export type Kpi = { label: string; value: string; tone?: Tone; sub?: ReactNode; icon: LucideIcon; bar?: number | null; barClass?: string };
 
 const TONE_CHIP: Record<Tone, string> = {
   up: "bg-green-500/12 text-green-600 dark:text-green-400",
@@ -67,7 +67,7 @@ const TONE_CHIP: Record<Tone, string> = {
 
 /** Two-line KPI: label + icon, then value with an optional short note on the same line. Plain card
  * background; only the value's colour follows the sign. A bar (win rate, idle share) is a thin strip on the bottom edge. */
-function KpiCard({ k }: { k: Kpi }) {
+export function KpiCard({ k }: { k: Kpi }) {
   const tone = k.tone ?? "flat";
   const Icon = k.icon;
   return (
@@ -138,11 +138,14 @@ type Props = {
   universes?: string[];
   maxDrawdownPct: number;
   maxDrawdownDate?: string;
-  onDownload: () => void;
+  /** heading before the strategy name */
+  title?: string;
+  /** shows "Download Report" when given */
+  onDownload?: () => void;
 };
 
 export default function BacktestResultsOverview({
-  metrics: m, strategyName, startDate, endDate, universes = [], maxDrawdownPct, maxDrawdownDate, onDownload,
+  metrics: m, strategyName, startDate, endDate, universes = [], maxDrawdownPct, maxDrawdownDate, title = "Backtest Results", onDownload,
 }: Props) {
   const invested = num(m.invested_capital);
   const current = num(m.final_capital);
@@ -172,7 +175,7 @@ export default function BacktestResultsOverview({
       <div className={SCANNER_CARD_CLS}>
         <ScannerSectionHead
           icon={<BarChart3 className="size-[18px]" aria-hidden="true" />}
-          title={`Backtest Results${strategyName ? ` · ${strategyName}` : ""}`}
+          title={`${title}${strategyName ? ` · ${strategyName}` : ""}`}
           caption={
             <span className="flex flex-wrap items-center gap-1.5">
               {startDate || endDate ? <span>{startDate || "--"} → {endDate || "--"}</span> : null}
@@ -183,7 +186,7 @@ export default function BacktestResultsOverview({
               {universes.length > 3 ? <span>+{universes.length - 3}</span> : null}
             </span>
           }
-          right={
+          right={onDownload ? (
             <button
               type="button"
               onClick={onDownload}
@@ -191,7 +194,7 @@ export default function BacktestResultsOverview({
             >
               <Download className="size-4" aria-hidden="true" /> Download Report
             </button>
-          }
+          ) : undefined}
         />
         <div className="nx-stagger grid gap-4 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6">
           {kpis.map((k) => <KpiCard key={k.label} k={k} />)}

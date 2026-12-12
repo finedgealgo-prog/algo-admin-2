@@ -1,30 +1,26 @@
 import { useEffect, useRef } from "react";
-import { ArrowButton, Avatars, Reveal, TextAnim } from "./Common";
+import { ArrowButton, Reveal, TextAnim } from "./Common";
 
-type Testimonial = { quote: string; name: string; role: string; avatar: string };
+type Principle = { title: string; text: string; tag: string };
 
-const TESTIMONIALS: Testimonial[] = [
-  { quote: "FinEdgeAlgo rebuilt our go-to-market plan in six weeks. Revenue is up 40% and the whole leadership team is finally pulling in the same direction.", name: "Priya Raman", role: "CEO, Lumora", avatar: "a1" },
-  { quote: "Their strategists and engineers worked like part of our own team. The new platform launched on time and under budget.", name: "Daniel Brooks", role: "CTO, Quantix", avatar: "a2" },
-  { quote: "Clear communication, honest advice and real results. The first consultancy we have renewed three years in a row.", name: "Arjun Mehta", role: "Founder, Zenpath", avatar: "a3" },
-  { quote: "They helped us cut operating costs by 30% without slowing growth. Every recommendation came with data behind it.", name: "Sofia Martins", role: "COO, Vertex", avatar: "a4" },
-  { quote: "From the first workshop we felt heard. The roadmap they built is still what our board refers to every quarter.", name: "Kenji Watanabe", role: "Co-Founder, Orbitly", avatar: "a5" },
-  { quote: "Fast, focused and genuinely invested in our success. Our hiring pipeline doubled within two months of working together.", name: "Meera Iyer", role: "Head of People, Cloudnest", avatar: "a6" },
+const PRINCIPLES: Principle[] = [
+  { title: "Past results can change", text: "It shows how rules would have behaved on past data. Live markets bring slippage, gaps and liquidity that can change the outcome.", tag: "Backtesting" },
+  { title: "Check the biggest fall first", text: "How deep did it fall, and how long did it take to climb back? If you would have quit halfway, the final number was never yours.", tag: "Risk" },
+  { title: "Small charges add up", text: "Brokerage, taxes, exchange charges and slippage add up, especially for strategies that trade often. Include them in your tests.", tag: "Charges" },
+  { title: "Practise before using real money", text: "Watch your strategy on current market data without real orders. It is the simplest way to catch a wrong setting.", tag: "Forward test" },
+  { title: "A rising stock can fall anytime", text: "Stocks that led recently can fall quickly when the trend turns. Decide your rebalance and exit rules in advance.", tag: "Momentum investing" },
+  { title: "Never risk more than you can lose", text: "Leverage in options and crypto can magnify losses. Use only money you can afford to lose.", tag: "Position sizing" },
 ];
 
 // Left column gets the 1st/3rd/5th, right column the rest
-const COLUMNS = [TESTIMONIALS.filter((_, i) => i % 2 === 0), TESTIMONIALS.filter((_, i) => i % 2 === 1)];
+const COLUMNS = [PRINCIPLES.filter((_, i) => i % 2 === 0), PRINCIPLES.filter((_, i) => i % 2 === 1)];
 
-const Card = ({ t, hidden }: { t: Testimonial; hidden?: boolean }) => (
+const Card = ({ p, hidden }: { p: Principle; hidden?: boolean }) => (
   <figure className="tw-card" aria-hidden={hidden || undefined}>
-    <div className="tw-stars">★★★★★</div>
-    <blockquote>{t.quote}</blockquote>
+    <div className="tw-stars">{p.tag}</div>
+    <blockquote>{p.text}</blockquote>
     <figcaption>
-      <span className={`avatar ${t.avatar}`} />
-      <div>
-        <strong>{t.name}</strong>
-        <span>{t.role}</span>
-      </div>
+      <strong>{p.title}</strong>
     </figcaption>
   </figure>
 );
@@ -148,37 +144,30 @@ export default function TestimonialsSection() {
       <div className="container tw-grid">
         <div className="tw-intro">
           <Reveal as="span" anim="rise-up" className="pill-title">
-            What clients say
+            The honest part
           </Reveal>
-          <TextAnim text={"Loved by teams\nthat love to grow."} />
+          <TextAnim text={"Know the risks\nbefore you trade."} />
           <Reveal as="p" anim="rise-up" delay={300}>
-            Hear from the founders and leaders who trusted us with their biggest growth decisions.
+            An algo follows your rules, but it cannot promise profit. Six things to know before your first live trade.
           </Reveal>
           <Reveal anim="rise-up" delay={400} className="tw-rating">
-            <strong>4.9</strong>
+            <strong>2</strong>
             <div>
-              <div className="tw-stars">★★★★★</div>
-              <span>from 2,000+ verified reviews</span>
+              <span>tests before real money: backtest, then forward test</span>
             </div>
           </Reveal>
-          <Reveal anim="rise-up" delay={500} className="tw-proof">
-            <Avatars />
-            <p>
-              Join <b>850+</b> companies growing with us
-            </p>
-          </Reveal>
-          <ArrowButton href="#contact" label="Start your project" delay={600} />
+          <ArrowButton href="#contact" label="Create an account" delay={600} />
         </div>
         <Reveal anim="fade-left" delay={200} className="tw-wall-wrap">
           {/* ▲/◀ brings earlier cards back; ▼/▶ shows the next ones */}
           <div className="tw-controls">
-            <button aria-label="Show previous reviews" onClick={() => nudgeRef.current(1)}>
+            <button aria-label="Show previous tips" onClick={() => nudgeRef.current(1)}>
               <svg viewBox="0 0 24 24">
                 <path d="M12 19V5M5 12l7-7 7 7" />
               </svg>
             </button>
             <span className="tw-controls-line" />
-            <button aria-label="Show more reviews" onClick={() => nudgeRef.current(-1)}>
+            <button aria-label="Show more tips" onClick={() => nudgeRef.current(-1)}>
               <svg viewBox="0 0 24 24">
                 <path d="M12 5v14M5 12l7 7 7-7" />
               </svg>
@@ -193,11 +182,11 @@ export default function TestimonialsSection() {
                     trackRefs.current[ci] = el;
                   }}
                 >
-                  {col.map((t) => (
-                    <Card key={t.name} t={t} />
+                  {col.map((p) => (
+                    <Card key={p.title} p={p} />
                   ))}
-                  {col.map((t) => (
-                    <Card key={`${t.name}-copy`} t={t} hidden />
+                  {col.map((p) => (
+                    <Card key={`${p.title}-copy`} p={p} hidden />
                   ))}
                 </div>
               </div>

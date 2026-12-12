@@ -1,10 +1,10 @@
 import { Fragment } from "react";
 
-const BRANDS = ["Quantix", "Lumora", "Vertex", "Orbitly", "Zenpath", "Cloudnest"];
+const TOPICS = ["Rules Before Rupees", "Backtest First", "Momentum Investing", "NIFTY & SENSEX Options", "BTC & ETH Options", "Algo Trading"];
 
 export default function BrandMarquee() {
   // Two copies so the -50% loop is seamless
-  const items = [...BRANDS, ...BRANDS];
+  const items = [...TOPICS, ...TOPICS];
   return (
     <div className="brand-marquee">
       <div className="marquee-track">

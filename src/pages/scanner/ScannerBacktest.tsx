@@ -1,31 +1,43 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import Chart from "react-apexcharts";
-import type { ApexOptions } from "apexcharts";
-import { useParams } from "react-router";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useParams } from "react-router";
 import PageBreadcrumb from "../../components/common/PageBreadCrumb";
 import PageMeta from "../../components/common/PageMeta";
 import StatusToast, { type ToastMessage } from "../../components/common/StatusToast";
 import { Modal } from "../../components/ui/modal";
 import DateInput from "../../components/ui/DateInput";
 import Select from "../../components/form/Select";
+import SectorSelect from "../../components/scanner/MultiSelectField";
 import FormulaInput from "../../components/scanner/FormulaInput";
-import BacktestResultsOverview, { ScannerSectionHead } from "../../components/scanner/BacktestResultsOverview";
+import InfoTip from "../../components/scanner/InfoTip";
+import PortfolioTreePicker, { NEW_PORTFOLIO } from "../../components/scanner/PortfolioTreePicker";
+import type { PortfolioNode } from "../../components/scanner/portfolioTree";
+import { FormField, FormSection, SBT_INPUT, SBT_SELECT_PROPS, ToggleSwitch } from "../../components/scanner/FormParts";
+import BacktestResultsOverview from "../../components/scanner/BacktestResultsOverview";
 import DailyReportTable from "../../components/scanner/DailyReportTable";
-import { EodCapitalSummary, EodInvestmentTable, EodScoreTable } from "../../components/scanner/EodResults";
+import { EodCapitalSummary, EodInvestmentTable, EodScoreTable, EodSkippedStocks, skipReasonText } from "../../components/scanner/EodResults";
 import { buildBacktestWorkbook, type DailyPoint } from "../../components/scanner/backtestReport";
-import { CHART_BENCHMARK, CHART_GREEN, CHART_RED, SCANNER_CARD_CLS, scannerChartLook } from "../../components/scanner/styles";
-import { useTheme } from "../../context/ThemeContext";
-import { validateFormula } from "../../components/scanner/formula";
-import { createPortal } from "react-dom";
+import { useAuth } from "../../context/AuthContext";
+import { authFetch } from "../../utils/authGuard";
+import { applyCreditsFromRun, formatResetTime, refreshScannerAccess, useScannerAccess } from "../../utils/scannerAccess";
 import {
+  CHART_STYLES, MonthlyBreakup, NavDrawdownCharts, buildDailyDrawdownFromEquity, buildDailyPerformanceRows, prepareMtmMonthlyRoi,
+  prepareRealizedMonthlyRoi, resultId, worstDrawdown, type DrawdownItem, type MonthlyRoiItem,
+} from "../../components/scanner/backtestCharts";
+import { rolloverPicks } from "../../components/scanner/stockRollover";
+import { priceBounds, priceFilterIssue, priceFilterText } from "../../components/scanner/priceFilter";
+import { toDisplayFormula, validateFormula } from "../../components/scanner/formula";
+import { BACKTEST_INDEX_VALUES, universeName } from "../../components/scanner/universes";
+import { createPortal } from "react-dom";
+import { BarChart3,
   Activity, Calculator, Coins, Layers, ListOrdered, Loader2, Play, RefreshCw, Rocket, RotateCcw,
-  ShieldAlert, Sigma, SlidersHorizontal, Target, AlertCircle, LineChart, TrendingDown, TrendingUp, CalendarDays, type LucideIcon,
+  ShieldAlert, Sigma, SlidersHorizontal, Target, AlertCircle, 
 } from "lucide-react";
 
+// For now investing is Virtual (Paper Trade) only. Set to true to list the live brokers again.
+const LIVE_BROKERS_ENABLED = false;
 const SIGMA_API_BASE = ((import.meta.env.VITE_SCANNER_API_BASE_URL as string) || (import.meta.env.VITE_SIGMA_API_BASE_URL as string) || "http://localhost:8000/scanner").replace(/\/+$/, "");
 const API_BASE = ((import.meta.env.VITE_API_BASE_URL as string) || "http://localhost:8010/algo").replace(/\/+$/, "");
 const INVEST_BROKER_USER_ID = "69dcf52711877c164638d2a7";
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 type OptionItem = { label: string; value: string };
 type SectorItem = { industry_name?: string; label?: string; value?: string };
@@ -49,6 +61,7 @@ type InvestBrokerOption = {
 type PortfolioOption = {
   _id?: string;
   name?: string;
+  parent_id?: string;
 };
 type MetaResponse<T> = { items?: T[]; status?: string };
 type PortfolioSettingsResponse = Partial<Record<keyof FormState, unknown>> & {
@@ -56,6 +69,8 @@ type PortfolioSettingsResponse = Partial<Record<keyof FormState, unknown>> & {
 };
 
 type FormState = {
+  stock_rollover: boolean;
+  price_filter_status: boolean;
   stock_price_min: string;
   stock_price_max: string;
   sectors: string[];
@@ -73,6 +88,9 @@ type FormState = {
   end_date: string;
   regime_filter_status: boolean;
   regime_filter: string;
+  regime_indicator: string;
+  regime_timeframe: string;
+  regime_params: Record<string, string>;
   regime_filter_action: string;
   regime_filter_indexes: string;
   benchmark_index: string;
@@ -84,13 +102,14 @@ type FormState = {
   stoploss_percent: string;
   stoploss_rebalance_timing: string;
   reuse_leftover_cash: boolean;
+  charges_status: boolean;
+  /** the market is weak when the backtest starts: buy gold on day 1 (true) or on the first rebalance date (false) */
+  gold_at_start: boolean;
+  brokerage_per_order: string;
+  slippage_percent: string;
 };
 
 type Metrics = Record<string, string | number>;
-type MonthlyRoiItem = { month: string; Monthly_ROI_Pct: number; Start_Value?: number; End_Value?: number; Capital_Base?: number; CumBeforeMonth?: number; MonthPnL?: number };
-
-type DrawdownItem = { date: string; drawdown_pct: number; peak_value?: number; bottom_value?: number; drawdown_rupee?: number };
-
 type RegimeEventStock = { symbol: string; qty: number; price: number; rank?: number | null; action?: string; reason?: string; date?: string };
 type RegimeEvent = {
   signal_date: string;
@@ -157,6 +176,7 @@ type ScoreStock = {
   rank: number;
   universe: string;
   symbol: string;
+  company_name?: string;
   sector: string;
   last_price: number;
   score: number;
@@ -179,6 +199,8 @@ type InvestmentSummary = {
 const DEFAULT_FORMULA = "((70% * 6 Month Volatility) + (20% * 3 Month Performance) + (10% * 1 Year Performance)) / 3 Month Volatility";
 
 const DEFAULT_FORM: FormState = {
+  stock_rollover: false,
+  price_filter_status: false,
   stock_price_min: "0",
   stock_price_max: "0",
   sectors: [],
@@ -197,6 +219,9 @@ const DEFAULT_FORM: FormState = {
   end_date: todayYmd(),
   regime_filter_status: true,
   regime_filter: "supertrend_1_2_5",
+  regime_indicator: "supertrend",
+  regime_timeframe: "weekly",
+  regime_params: { atr_period: "1", multiplier: "2.5" },
   regime_filter_action: "go_cash",
   regime_filter_indexes: "nifty_500",
   benchmark_index: "nifty_500",
@@ -208,6 +233,10 @@ const DEFAULT_FORM: FormState = {
   stoploss_percent: "0",
   stoploss_rebalance_timing: "same_day",
   reuse_leftover_cash: false,
+  charges_status: false,
+  gold_at_start: false,
+  brokerage_per_order: "0",
+  slippage_percent: "0",
 };
 
 const REBALANCE_FREQUENCIES = [
@@ -229,7 +258,39 @@ const STOPLOSS_REBALANCE_TIMINGS = [
 ];
 
 const POSITION_SIZINGS = [{ value: "equal_weight", label: "Equal Weight" }];
-const REGIME_FILTERS = [{ value: "supertrend_1_2_5", label: "SUPERTREND 1,2.5" }];
+// Stop loss and Brokerage & Taxes are built and working; they are hidden for now and switched back on here.
+// While hidden they are always off in what is sent, even for a strategy saved with them on.
+const SHOW_STOPLOSS = false;
+const SHOW_CHARGES = false;
+
+const CHARGE_PARTS = [
+  ["brokerage", "Brokerage"], ["stt", "STT"], ["exchange", "Exchange"], ["sebi", "SEBI"],
+  ["stamp_duty", "Stamp duty"], ["gst", "GST"], ["dp", "DP charges"], ["slippage", "Slippage"],
+] as const;
+const rupees = (value: unknown) => `₹${Math.round(Number(value) || 0).toLocaleString("en-IN")}`;
+// one market filter at a time; the fields and defaults match scanner/market_filter.py
+const REGIME_INDICATORS = [
+  { value: "supertrend", label: "Supertrend", fields: [{ key: "atr_period", label: "ATR Period", value: "1" }, { key: "multiplier", label: "Multiplier", value: "2.5" }] },
+  { value: "ma", label: "Moving Average", fields: [{ key: "period", label: "Period", value: "30" }] },
+  { value: "rsi", label: "RSI", fields: [{ key: "period", label: "Period", value: "14" }, { key: "level", label: "Sell Below", value: "50" }] },
+  { value: "macd", label: "MACD", fields: [{ key: "fast", label: "Fast", value: "12" }, { key: "slow", label: "Slow", value: "26" }, { key: "signal", label: "Signal", value: "9" }] },
+];
+const REGIME_TIMEFRAMES = [
+  { value: "weekly", label: "Weekly" },
+  { value: "monthly", label: "Monthly" },
+];
+const regimeIndicator = (value: string) => REGIME_INDICATORS.find((item) => item.value === value) ?? REGIME_INDICATORS[0];
+// a monthly average needs far fewer candles than a weekly one
+const regimeDefaults = (indicator: string, timeframe: string): Record<string, string> => {
+  const values = Object.fromEntries(regimeIndicator(indicator).fields.map((field) => [field.key, field.value]));
+  if (indicator === "ma" && timeframe === "monthly") values.period = "10";
+  return values;
+};
+const regimeLabel = (form: FormState) => {
+  const indicator = regimeIndicator(form.regime_indicator);
+  const values = indicator.fields.map((field) => `${field.label} ${form.regime_params[field.key] || field.value}`).join(", ");
+  return `${form.regime_timeframe === "monthly" ? "Monthly" : "Weekly"} ${indicator.label} (${values})`;
+};
 const REGIME_FILTER_ACTIONS = [
   { value: "half_portfolio", label: "Half Portfolio" },
   { value: "go_cash", label: "Go Cash" },
@@ -264,27 +325,6 @@ function scopeCss(css: string, scope: string) {
     return `${prefix}\n  ${scopedSelectors} {`;
   });
 }
-
-function formatInt(value: unknown) {
-  const numeric = Number(value);
-  const safe = Number.isFinite(numeric) ? Math.round(numeric) : 0;
-  return safe.toLocaleString("en-IN");
-}
-
-function formatPercent(value: unknown) {
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric)) return "0.00";
-  return numeric.toFixed(2);
-}
-
-// Fallback list of backtest universes (the backend's GET /universes is the source of truth): NSE
-// broad-market indices with constituent history in scanner_universe_stock_list.
-const BACKTEST_INDEX_VALUES = new Set([
-  "nifty_50", "nifty_next_50", "nifty_100", "nifty_200", "nifty_500",
-  "nifty_midcap_50", "nifty_midcap_100", "nifty_midcap_150",
-  "nifty_smallcap_50", "nifty_smallcap_100", "nifty_smallcap_250",
-  "nifty_large_midcap_250", "nifty_total_market",
-]);
 
 function normalizeIndexes(values: IndexItem[] | OptionItem[] | unknown[]) {
   return (values || []).map((item: any) => ({
@@ -328,6 +368,11 @@ function mapPortfolioSettingsToForm(payload: PortfolioSettingsResponse): FormSta
     || DEFAULT_FORM.alternative_rebalance_day;
 
   return {
+    stock_rollover: payload.stock_rollover === true,
+    // strategies saved before the switch existed: on if they had a price bound
+    price_filter_status: typeof payload.price_filter_status === "boolean"
+      ? payload.price_filter_status
+      : Number(payload.stock_price_min || 0) > 0 || Number(payload.stock_price_max || 0) > 0,
     stock_price_min: String(payload.stock_price_min ?? DEFAULT_FORM.stock_price_min),
     stock_price_max: String(payload.stock_price_max ?? DEFAULT_FORM.stock_price_max),
     sectors: normalizeStringList(payload.sectors),
@@ -345,6 +390,12 @@ function mapPortfolioSettingsToForm(payload: PortfolioSettingsResponse): FormSta
     end_date: normalizeDateValue(payload.end_date, DEFAULT_FORM.end_date),
     regime_filter_status: typeof payload.regime_filter_status === "boolean" ? payload.regime_filter_status : DEFAULT_FORM.regime_filter_status,
     regime_filter: String(payload.regime_filter ?? DEFAULT_FORM.regime_filter),
+    regime_indicator: String(payload.regime_indicator || DEFAULT_FORM.regime_indicator),
+    regime_timeframe: String(payload.regime_timeframe || DEFAULT_FORM.regime_timeframe),
+    regime_params: {
+      ...regimeDefaults(String(payload.regime_indicator || DEFAULT_FORM.regime_indicator), String(payload.regime_timeframe || DEFAULT_FORM.regime_timeframe)),
+      ...Object.fromEntries(Object.entries((payload.regime_params ?? {}) as Record<string, unknown>).map(([key, value]) => [key, String(value)])),
+    },
     regime_filter_action: String(payload.regime_filter_action ?? DEFAULT_FORM.regime_filter_action),
     regime_filter_indexes: String(payload.regime_filter_indexes ?? DEFAULT_FORM.regime_filter_indexes),
     // strategies saved before the benchmark option compared against their regime index
@@ -352,33 +403,45 @@ function mapPortfolioSettingsToForm(payload: PortfolioSettingsResponse): FormSta
     uncorrelated_asset_status: typeof payload.uncorrelated_asset_status === "boolean" ? payload.uncorrelated_asset_status : DEFAULT_FORM.uncorrelated_asset_status,
     uncorrelated_asset_type: String(payload.uncorrelated_asset_type ?? DEFAULT_FORM.uncorrelated_asset_type),
     uncorrelated_asset_allocation: String(payload.uncorrelated_asset_allocation ?? DEFAULT_FORM.uncorrelated_asset_allocation),
-    score_model: String(payload.score_model ?? DEFAULT_FORM.score_model),
+    // the old model is retired: strategies saved with it run on the current one
+    score_model: "current",
     stoploss_status: typeof payload.stoploss_status === "boolean" ? payload.stoploss_status : DEFAULT_FORM.stoploss_status,
     stoploss_percent: String(payload.stoploss_percent ?? DEFAULT_FORM.stoploss_percent),
     stoploss_rebalance_timing: String(payload.stoploss_rebalance_timing ?? DEFAULT_FORM.stoploss_rebalance_timing),
     reuse_leftover_cash: typeof payload.reuse_leftover_cash === "boolean" ? payload.reuse_leftover_cash : DEFAULT_FORM.reuse_leftover_cash,
+    charges_status: payload.charges_status === true,
+    gold_at_start: payload.gold_at_start === true,
+    brokerage_per_order: String(payload.brokerage_per_order ?? DEFAULT_FORM.brokerage_per_order),
+    slippage_percent: String(payload.slippage_percent ?? DEFAULT_FORM.slippage_percent),
   };
 }
 
 function buildScorePayload(form: FormState) {
+  const price = priceBounds(form);
   return {
     index_name: form.indexes,
     sectors: form.sectors,
-    min_price: null,
-    max_price: null,
+    min_price: price.min,
+    max_price: price.max,
     top_n: Number(form.entry_rank || 0),
     total_capital: Number(form.starting_capital || 0),
     score_date: todayYmd(),
     formula: form.formula || DEFAULT_FORMULA,
     score_model: form.score_model || "current",
     reuse_leftover_cash: form.reuse_leftover_cash,
+    // used on this page to pick the stocks; part of the payload so a change re-scores
+    stock_rollover: form.stock_rollover,
+    exit_rank: Number(form.exit_rank || 0),
   };
 }
 
 function buildBacktestPayload(form: FormState) {
+  const price = priceBounds(form);
   return {
-    stock_price_min: Number(form.stock_price_min || 0),
-    stock_price_max: Number(form.stock_price_max || 0),
+    stock_rollover: form.stock_rollover,
+    price_filter_status: form.price_filter_status,
+    stock_price_min: price.min ?? 0,
+    stock_price_max: price.max ?? 0,
     sectors: form.sectors,
     indexes: form.indexes,
     formula: form.formula || DEFAULT_FORMULA,
@@ -393,24 +456,34 @@ function buildBacktestPayload(form: FormState) {
     start_date: form.start_date,
     end_date: form.end_date,
     regime_filter_status: form.regime_filter_status,
+    charges_status: SHOW_CHARGES && form.charges_status,
+    gold_at_start: form.gold_at_start,
+    brokerage_per_order: Number(form.brokerage_per_order || 0),
+    slippage_percent: Number(form.slippage_percent || 0),
     regime_filter: form.regime_filter,
+    regime_indicator: form.regime_indicator,
+    regime_timeframe: form.regime_timeframe,
+    // an empty box means the default value
+    regime_params: Object.fromEntries(
+      regimeIndicator(form.regime_indicator).fields.map((field) => [field.key, Number(form.regime_params[field.key] || field.value)]),
+    ),
     regime_filter_action: form.regime_filter_action,
     regime_filter_indexes: form.regime_filter_indexes,
     benchmark_index: form.benchmark_index,
-    uncorrelated_asset_status: form.uncorrelated_asset_status,
+    uncorrelated_asset_status: form.regime_filter_status && form.uncorrelated_asset_status,
     uncorrelated_asset_type: form.uncorrelated_asset_type,
     uncorrelated_asset_allocation: Number(form.uncorrelated_asset_allocation || 0),
-    min_price: Number(form.stock_price_min || 0) === 0 ? null : Number(form.stock_price_min || 0),
-    max_price: Number(form.stock_price_max || 0) === 0 ? null : Number(form.stock_price_max || 0),
+    min_price: price.min,
+    max_price: price.max,
     score_model: form.score_model || "current",
-    stoploss_status: form.stoploss_status,
+    stoploss_status: SHOW_STOPLOSS && form.stoploss_status,
     stoploss_percent: Number(form.stoploss_percent || 0),
     stoploss_rebalance_timing: form.stoploss_rebalance_timing,
     reuse_leftover_cash: form.reuse_leftover_cash,
   };
 }
 
-function generatePortfolio(stocks: any[], totalCapital: number, topN: number, reuseLeftoverCash: boolean = false) {
+function generatePortfolio(stocks: any[], totalCapital: number, topN: number, reuseLeftoverCash: boolean = false, rolloverExitRank = 0) {
   const equalInvestment = totalCapital / topN;
   let usedCapital = 0;
 
@@ -419,9 +492,12 @@ function generatePortfolio(stocks: any[], totalCapital: number, topN: number, re
   // tracked by index in skippedIdx, not bought yet.
   const skippedIdx: number[] = [];
   let leftover = 0;
-  const portfolio: InvestmentStock[] = [...stocks]
-    .sort((a, b) => (Number(a.rank ?? a.Rank) || 0) - (Number(b.rank ?? b.Rank) || 0))
-    .slice(0, topN)
+  const rankOf = (s: any) => Number(s.rank ?? s.Rank) || 0;
+  const ranked = [...stocks].sort((a, b) => rankOf(a) - rankOf(b));
+  const picked = rolloverExitRank > 0
+    ? rolloverPicks(ranked, topN, rolloverExitRank, totalCapital, rankOf, (s) => Number(s.last_price || 0))
+    : ranked.slice(0, topN);
+  const portfolio: InvestmentStock[] = picked
     .map((stock, idx) => {
       const lastPrice = Number(stock.last_price || 0);
       const qty = lastPrice > 0 ? Math.floor(equalInvestment / lastPrice) : 0;
@@ -449,24 +525,19 @@ function generatePortfolio(stocks: any[], totalCapital: number, topN: number, re
       };
     });
 
-  // Pass 2 (reuseLeftoverCash only): spend the pooled leftover buying the
-  // ranks Pass 1 skipped, in rank order. Every already-bought rank's
-  // qty/amount is left untouched.
-  if (reuseLeftoverCash) {
-    for (const idx of skippedIdx) {
-      if (leftover <= 0) break;
-      const row = portfolio[idx];
-      const lastPrice = Number(row.last_price || 0);
-      if (lastPrice <= 0) continue;
-      const qty = Math.floor(leftover / lastPrice);
-      if (qty > 0) {
-        const used = qty * lastPrice;
-        usedCapital += used;
-        leftover -= used;
-        row.qty = qty;
-        row.amount = parseFloat(used.toFixed(2));
-      }
-    }
+  // Pass 2: cash left over from the slots buys ONE share of a rank Pass 1 skipped, in rank order, while
+  // the leftover covers it (the same rule as the EOD Score page and the backtest). With "reuse leftover
+  // cash" on it buys as many shares as the leftover allows. Already-bought ranks are left untouched.
+  for (const idx of skippedIdx) {
+    const row = portfolio[idx];
+    const lastPrice = Number(row.last_price || 0);
+    if (lastPrice <= 0 || leftover < lastPrice) continue;
+    const qty = reuseLeftoverCash ? Math.floor(leftover / lastPrice) : 1;
+    const used = qty * lastPrice;
+    usedCapital += used;
+    leftover -= used;
+    row.qty = qty;
+    row.amount = parseFloat(used.toFixed(2));
   }
 
   const summary: InvestmentSummary = {
@@ -484,6 +555,7 @@ function normalizeScoreStocks(stocks: any[]): ScoreStock[] {
     rank: Number(stock.rank ?? stock.Rank ?? 0),
     universe: String(stock.universe || ""),
     symbol: String(stock.symbol || ""),
+    company_name: stock.company_name ? String(stock.company_name) : undefined,
     sector: String(stock.sector || ""),
     last_price: parseFloat(Number(stock.last_price || 0).toFixed(2)),
     score: parseFloat(Number(stock.score || 0).toFixed(6)),
@@ -499,799 +571,7 @@ function normalizeScoreStocks(stocks: any[]): ScoreStock[] {
   }));
 }
 
-type MonthDetail = { cc: number; op: number; pnl: number };
-
-function buildFinalJsonLookup(monthlyFinalJson: BacktestResult["monthly_final_json"]) {
-  const lookup: Record<string, Record<string, unknown>> = {};
-  (monthlyFinalJson || []).forEach((row) => {
-    const endDate = String(row.end_date || "");
-    const date = endDate ? new Date(`${endDate}T00:00:00`) : null;
-    if (!date || Number.isNaN(date.getTime())) return;
-    const yyyy = String(date.getFullYear());
-    const mm = String(date.getMonth() + 1).padStart(2, "0");
-    lookup[`${yyyy}-${mm}`] = row;
-  });
-  return lookup;
-}
-
-/** Realized P&L by month (backend monthly_roi): profit booked when positions are sold, against
- * starting capital + profit booked before the month. Year total = sum of the months. */
-function prepareRealizedMonthlyRoi(
-  monthlyStats: BacktestResult["monthly_roi"],
-  monthlyFinalJson: BacktestResult["monthly_final_json"],
-  startingCapital: number,
-) {
-  const dataMap: Record<string, Record<number, number>> = {};
-  const detailMap: Record<string, Record<number, MonthDetail>> = {};
-  const yearTotals: Record<string, number> = {};
-  const years: string[] = [];
-  const finalLookup = buildFinalJsonLookup(monthlyFinalJson);
-
-  (monthlyStats || []).forEach((item) => {
-    const parts = String(item.month || "").split("-");
-    if (parts.length !== 2) return;
-    const year = parts[0];
-    const month = Number(parts[1]);
-    if (!dataMap[year]) {
-      dataMap[year] = {};
-      detailMap[year] = {};
-      years.push(year);
-    }
-    dataMap[year][month] = Number(item.Monthly_ROI_Pct || 0);
-
-    if (item.Start_Value != null || item.End_Value != null) {
-      const startVal = Number(item.Start_Value ?? 0);
-      const endVal = Number(item.End_Value ?? 0);
-      detailMap[year][month] = {
-        cc: startVal,
-        op: startVal - startingCapital,
-        pnl: endVal - startVal,
-      };
-    } else if (item.Capital_Base != null) {
-      // Realized P&L based — consistent with Monthly_ROI_Pct = MonthPnL / Capital_Base
-      detailMap[year][month] = {
-        cc: Number(item.Capital_Base ?? 0),
-        op: Number(item.CumBeforeMonth ?? 0),
-        pnl: Number(item.MonthPnL ?? 0),
-      };
-    } else {
-      const mm = String(month).padStart(2, "0");
-      const finalRow = finalLookup[`${year}-${mm}`];
-      if (finalRow) {
-        const startVal = Number(finalRow.portfolio_start_value ?? 0);
-        const pnl = Number(finalRow.pnl_rupee ?? 0);
-        detailMap[year][month] = {
-          cc: startVal,
-          op: startVal - startingCapital,
-          pnl,
-        };
-      }
-    }
-  });
-
-  years.sort((left, right) => Number(left) - Number(right));
-  years.forEach((y) => {
-    yearTotals[y] = Object.values(dataMap[y] || {}).reduce((sum, v) => sum + Number(v || 0), 0);
-  });
-  return { dataMap, detailMap, yearTotals, years };
-}
-
-/** Monthly returns on the portfolio's value (mark-to-market), the same basis as Total Return, the NAV
- * chart and the report's Monthly tab: each month closes on its last trading day and is measured from
- * the previous month's close (the first month from the first day's value). Open positions count at
- * their market value, so a month's figure does not jump when long-held stocks are finally sold. */
-function prepareMtmMonthlyRoi(dailyEquity: BacktestResult["daily_equity_json"]) {
-  const dataMap: Record<string, Record<number, number>> = {};
-  const detailMap: Record<string, Record<number, MonthDetail>> = {};
-  const yearTotals: Record<string, number> = {};
-  const years: string[] = [];
-
-  const rows = [...(dailyEquity || [])]
-    .filter((r) => /^\d{4}-\d{2}/.test(String(r.date || "")) && Number(r.portfolio) > 0)
-    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
-  if (!rows.length) return { dataMap, detailMap, yearTotals, years };
-
-  const monthClose = new Map<string, number>();
-  rows.forEach((r) => monthClose.set(String(r.date).slice(0, 7), Number(r.portfolio)));
-
-  const base = Number(rows[0].portfolio);
-  let prev = base;
-  const yearOpen: Record<string, number> = {};
-  const yearClose: Record<string, number> = {};
-  monthClose.forEach((close, key) => {
-    const [year, mm] = key.split("-");
-    const month = Number(mm);
-    if (!dataMap[year]) {
-      dataMap[year] = {};
-      detailMap[year] = {};
-      years.push(year);
-      yearOpen[year] = prev;
-    }
-    const pnl = close - prev;
-    // a month with no change at all (capital not yet invested) shows "-"
-    if (Math.abs(pnl) >= 0.005) {
-      dataMap[year][month] = prev > 0 ? (pnl / prev) * 100 : 0;
-      detailMap[year][month] = { cc: prev, op: prev - base, pnl };
-    }
-    yearClose[year] = close;
-    prev = close;
-  });
-  years.forEach((y) => {
-    yearTotals[y] = yearOpen[y] > 0 ? (yearClose[y] / yearOpen[y] - 1) * 100 : 0;
-  });
-  // drop a year with no movement at all (e.g. a December start before money is invested)
-  const activeYears = years.filter((y) => Object.keys(dataMap[y] || {}).length);
-  return { dataMap, detailMap, yearTotals, years: activeYears };
-}
-
-function hasMonthlyRoiEntry(
-  dataMap: Record<string, Record<number, number>>,
-  year: string,
-  monthIndex: number,
-) {
-  return Object.prototype.hasOwnProperty.call(dataMap[year] || {}, monthIndex + 1);
-}
-
-function createEquityChart(equityCurve: BacktestResult["equity_curve_json"], startingCapital: number, benchmarkLabel = "Nifty 500") {
-  const data = equityCurve || [];
-  const baseNav = 1000;
-  const portfolioRaw = data.map((item) => Number(item.portfolio || 0));
-  const portfolioStart = portfolioRaw.find((v) => v > 0) ?? Math.max(startingCapital, 1);
-  const indexRaw = data.map((item) => Number(item.index || 0));
-  const indexStart = indexRaw.find((v) => v > 0) ?? 1;
-  const startDate = data[0]?.date ? new Date(`${data[0].date}T00:00:00`) : null;
-  const portfolioCapital = portfolioRaw.map((value) => parseFloat(value.toFixed(2)));
-  const portfolioNav = portfolioRaw.map((value) => parseFloat(((value / portfolioStart) * baseNav).toFixed(2)));
-  const benchmarkNav = indexRaw.map((value) => parseFloat(((value / indexStart) * baseNav).toFixed(2)));
-
-  // running peak of the portfolio NAV (value, index) for the tooltip's drawdown line
-  const portfolioPeaks: Array<[number, number]> = [];
-  portfolioNav.reduce<[number, number]>((peak, v, i) => {
-    const next: [number, number] = v >= peak[0] ? [v, i] : peak;
-    portfolioPeaks.push(next);
-    return next;
-  }, [Number.NEGATIVE_INFINITY, 0]);
-  const portfolioSeries = data.map((item, i) => ({ x: item.date, y: portfolioNav[i] }));
-  const niftySeries = data.map((item, i) => ({ x: item.date, y: benchmarkNav[i] }));
-  const allNavs = [...portfolioNav, ...benchmarkNav].filter((value) => Number.isFinite(value) && value > 0);
-  const navMin = allNavs.length ? Math.min(...allNavs) : baseNav;
-  const navMax = allNavs.length ? Math.max(...allNavs) : baseNav;
-
-  const options: ApexOptions = {
-    chart: {
-      height: 350,
-      type: "area",
-      background: "transparent",
-      toolbar: { show: true, tools: { download: true, zoom: true, pan: true, reset: true } },
-      zoom: { enabled: true },
-      animations: { enabled: false },
-    },
-    dataLabels: { enabled: false },
-    stroke: { curve: "smooth", width: [2, 2] },
-    colors: ["#05a4bf", "#8b5cf6"],
-    series: [
-      { name: "Strategy", data: portfolioSeries },
-      { name: benchmarkLabel, data: niftySeries },
-    ],
-    xaxis: {
-      type: "datetime",
-      labels: {
-        datetimeUTC: false,
-        style: { colors: "#555", fontSize: "11px" },
-      },
-      axisBorder: { show: false },
-      axisTicks: { show: false },
-    },
-    yaxis: {
-      labels: {
-        formatter: (value) => {
-          if (value >= 1000) return `${(value / 1000).toFixed(value >= 2000 ? 0 : 1)}k`;
-          return Number(value).toFixed(0);
-        },
-        style: { colors: "#555", fontSize: "11px" },
-      },
-      min: Math.floor(navMin * 0.97),
-      max: Math.ceil(navMax * 1.05),
-    },
-    annotations: {
-      yaxis: [{
-        y: baseNav,
-        borderColor: "#888",
-        borderWidth: 1.5,
-        strokeDashArray: 5,
-        label: {
-          text: `Base NAV ${baseNav}`,
-          borderColor: "#888",
-          position: "left",
-          offsetX: 12,
-          style: { color: "#555", fontSize: "11px", background: "#f5f5f5" },
-        },
-      }],
-    },
-    tooltip: {
-      shared: true,
-      intersect: false,
-      x: { format: "dd MMM yyyy" },
-      custom: ({ dataPointIndex }) => {
-        const i = dataPointIndex;
-        const pNav = portfolioNav[i] ?? baseNav;
-        const bNav = benchmarkNav[i] ?? baseNav;
-        const pCap = portfolioCapital[i] ?? startingCapital;
-        const pRet = (pNav / baseNav - 1) * 100;
-        const bRet = (bNav / baseNav - 1) * 100;
-        const edge = pRet - bRet;
-        const [peakNav, peakIdx] = portfolioPeaks[i] ?? [pNav, i];
-        const dd = peakNav > 0 ? (pNav / peakNav - 1) * 100 : 0;
-        const at = data[i]?.date ? new Date(`${data[i].date}T00:00:00`) : null;
-        const days = at && startDate ? Math.round((at.getTime() - startDate.getTime()) / 86400000) : 0;
-        const UP = "#16a34a";
-        const DOWN = "#e11d48";
-        const col = (v: number) => (v >= 0 ? UP : DOWN);
-        const sign = (v: number) => (v > 0 ? "+" : v < 0 ? "−" : "");
-        const rupee = (v: number, signed = false) =>
-          `${signed ? sign(v) : v < 0 ? "−" : ""}₹${Math.abs(v).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
-        const pctTxt = (v: number) => `${sign(v)}${Math.abs(v).toFixed(2)}%`;
-        const shortDate = (d: Date | null) =>
-          d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "--";
-        const peakDate = data[peakIdx]?.date ? new Date(`${data[peakIdx].date}T00:00:00`) : null;
-        // one label / value per line: easy to scan, nothing can run past the card edge
-        const line = (name: string, value: string, color = "var(--nx-heading)", strong = false) => `
-          <div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;white-space:nowrap;padding:2px 0 2px 15px;">
-            <span style="font-size:12px;color:var(--nx-body);">${name}</span>
-            <span style="font-size:${strong ? "13.5px" : "12.5px"};font-weight:${strong ? 800 : 600};color:${color};font-variant-numeric:tabular-nums;">${value}</span>
-          </div>`;
-        const group = (name: string, swatch: string) => `
-          <div style="display:flex;align-items:center;gap:7px;margin:8px 0 2px;font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--nx-muted);">
-            <span style="width:8px;height:8px;border-radius:999px;background:${swatch};flex:none;"></span>${name}
-          </div>`;
-        const foot = (name: string, value: string) => `
-          <div style="display:flex;justify-content:space-between;gap:12px;white-space:nowrap;padding:1px 0;font-size:11px;color:var(--nx-muted);">
-            <span>${name}</span><span style="font-weight:600;color:var(--nx-body);font-variant-numeric:tabular-nums;">${value}</span>
-          </div>`;
-        const pPnl = pCap - startingCapital;
-        // the benchmark's actual index close (points), not the NAV / capital it is rebased to
-        const bLevel = indexRaw[i] ?? 0;
-        const points = (v: number) => v.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-        return `
-          <div class="sbt-eq-tip" style="box-sizing:border-box;width:268px;padding:11px 13px;background:var(--nx-card);border:1px solid var(--nx-border);border-radius:14px;box-shadow:0 18px 40px -16px rgba(1,19,22,.45);font-family:Inter,sans-serif;">
-            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
-              <div style="min-width:0;">
-                <div style="font-size:13.5px;font-weight:700;color:var(--nx-heading);white-space:nowrap;">${shortDate(at)}</div>
-                <div style="font-size:11px;color:var(--nx-muted);white-space:nowrap;">Day ${days} since ${shortDate(startDate)}</div>
-              </div>
-              <span style="flex:none;white-space:nowrap;padding:2px 8px;border-radius:999px;font-size:10.5px;font-weight:700;color:${col(edge)};border:1px solid ${col(edge)}55;">
-                ${edge >= 0 ? "Beating" : "Trailing"} index
-              </span>
-            </div>
-            <div style="height:1px;background:var(--nx-border);margin:9px 0 2px;"></div>
-            ${group("Strategy", CHART_GREEN)}
-            ${line("Return", pctTxt(pRet), col(pRet), true)}
-            ${line("Value", rupee(pCap))}
-            ${line("P&amp;L", rupee(pPnl, true), col(pPnl))}
-            ${group(benchmarkLabel, CHART_BENCHMARK)}
-            ${line("Return", pctTxt(bRet), col(bRet), true)}
-            ${bLevel > 0 ? line("Index level", points(bLevel)) : ""}
-            ${bLevel > 0 ? line("Change", `${sign(bLevel - indexStart)}${points(Math.abs(bLevel - indexStart))} pts`, col(bLevel - indexStart)) : ""}
-            <div style="height:1px;background:var(--nx-border);margin:8px 0 4px;"></div>
-            ${line("Outperformance", `${sign(edge)}${Math.abs(edge).toFixed(2)} pts`, col(edge), true)}
-            ${line("Drawdown from peak", dd < -0.005 ? pctTxt(dd) : "At peak", dd < -0.005 ? DOWN : "var(--nx-heading)")}
-            ${dd < -0.005 ? line("Peak on", shortDate(peakDate)) : ""}
-            <div style="height:1px;background:var(--nx-border);margin:6px 0 3px;"></div>
-            ${foot("Start capital", rupee(startingCapital))}
-            ${foot(`${benchmarkLabel} at start`, points(indexStart))}
-          </div>
-        `;
-      },
-    },
-    legend: {
-      position: "top",
-      horizontalAlign: "right",
-      fontSize: "13px",
-      labels: { colors: "#333" },
-      markers: { size: 8 } as any,
-    },
-    fill: {
-      type: "gradient",
-      gradient: {
-        type: "vertical",
-        shadeIntensity: 0,
-        colorStops: [
-          [
-            { offset: 0, color: "#2ecc71", opacity: 0.4 },
-            { offset: 100, color: "#2ecc71", opacity: 0.02 },
-          ],
-          [
-            { offset: 0, color: "#f39c12", opacity: 0.25 },
-            { offset: 100, color: "#f39c12", opacity: 0.02 },
-          ],
-        ] as any,
-      },
-    },
-    grid: {
-      borderColor: "#e9ecef",
-      strokeDashArray: 4,
-    },
-    title: {
-      text: "Portfolio performance",
-      align: "left",
-      style: { color: "#2a2a2a", fontWeight: "bold", fontSize: "16px" },
-    },
-  };
-  return { options, series: options.series || [] };
-}
-
-function buildDailyPerformanceRows(equityCurve: BacktestResult["equity_curve_json"], startingCapital: number) {
-  const data = equityCurve || [];
-  const indexRaw = data.map((item) => Number(item.index || 0));
-  const indexStart = indexRaw.find((v) => v > 0) ?? 1;
-  const normalizedIndex = indexRaw.map((v) => parseFloat(((v / indexStart) * startingCapital).toFixed(2)));
-
-  return data.map((item, index) => {
-    const portfolioValue = Number(item.portfolio || 0);
-    const previousPortfolio = index > 0 ? Number(data[index - 1]?.portfolio || 0) : portfolioValue;
-    const dailyPnl = portfolioValue - previousPortfolio;
-    const dailyRoi = previousPortfolio > 0 ? (dailyPnl / previousPortfolio) * 100 : 0;
-
-    const indexValue = normalizedIndex[index] || 0;
-    const previousIndexValue = index > 0 ? normalizedIndex[index - 1] || 0 : indexValue;
-    const indexDailyPnl = indexValue - previousIndexValue;
-    const indexLevel = indexRaw[index] || 0;
-    const previousLevel = index > 0 ? indexRaw[index - 1] || 0 : indexLevel;
-    const indexChange = previousLevel > 0 ? indexLevel - previousLevel : 0;
-    const indexChangePct = previousLevel > 0 ? (indexChange / previousLevel) * 100 : 0;
-
-    return {
-      date: String(item.date || "--"),
-      portfolio_value: parseFloat(portfolioValue.toFixed(2)),
-      daily_pnl: parseFloat(dailyPnl.toFixed(2)),
-      daily_roi: parseFloat(dailyRoi.toFixed(4)),
-      index_value: parseFloat(indexValue.toFixed(2)),
-      index_daily_pnl: parseFloat(indexDailyPnl.toFixed(2)),
-      // actual index close (points) and its day-on-day move, for the on-screen daily report
-      index_level: parseFloat(indexLevel.toFixed(2)),
-      index_change: parseFloat(indexChange.toFixed(2)),
-      index_change_pct: parseFloat(indexChangePct.toFixed(4)),
-    };
-  });
-}
-
-/** Monday of the date's week, YYYY-MM-DD in local time */
-function weekStartKey(dateText: string) {
-  const d = new Date(`${dateText}T00:00:00`);
-  if (Number.isNaN(d.getTime())) return dateText;
-  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
-type ChartPeriod = "daily" | "weekly" | "monthly";
-const CHART_PERIOD_OPTIONS = [
-  { value: "daily", label: "Daily" },
-  { value: "weekly", label: "Weekly" },
-  { value: "monthly", label: "Monthly" },
-];
-const CHART_PERIOD_CAPTION: Record<ChartPeriod, string> = { daily: "daily values", weekly: "weekly closes", monthly: "monthly closes" };
-
-/** One row per week / month: the period's last trading day (its close), for the NAV and drawdown charts */
-function periodCloses<T extends { date: string }>(rows: T[] | undefined, period: "weekly" | "monthly") {
-  const byPeriod = new Map<string, T>();
-  [...(rows || [])]
-    .sort((x, y) => String(x.date).localeCompare(String(y.date)))
-    .forEach((r) => byPeriod.set(period === "weekly" ? weekStartKey(String(r.date)) : String(r.date).slice(0, 7), r));
-  return Array.from(byPeriod.values());
-}
-
-function buildDailyDrawdownFromEquity(equityCurve: BacktestResult["equity_curve_json"]) {
-  let runningPeak = 0;
-  return (equityCurve || []).map((item) => {
-    const portfolioValue = Number(item.portfolio || 0);
-    runningPeak = Math.max(runningPeak, portfolioValue);
-    const drawdownPct = runningPeak > 0 ? ((portfolioValue - runningPeak) / runningPeak) * 100 : 0;
-    const drawdownRupee = portfolioValue - runningPeak;
-    return {
-      date: String(item.date || ""),
-      drawdown_pct: parseFloat(drawdownPct.toFixed(4)),
-      peak_value: runningPeak,
-      bottom_value: portfolioValue,
-      drawdown_rupee: parseFloat(drawdownRupee.toFixed(2)),
-    } satisfies DrawdownItem;
-  });
-}
-
-function createDrawdownChart(drawdownData: DrawdownItem[], periodLabel: string) {
-  const data = drawdownData || [];
-  const seriesData = data.map((item) => ({ x: item.date, y: parseFloat(Number(item.drawdown_pct).toFixed(4)) }));
-  const minVal = data.reduce((m, item) => Math.min(m, Number(item.drawdown_pct)), 0);
-
-  const options: ApexOptions = {
-    chart: {
-      height: 250,
-      type: "area",
-      background: "transparent",
-      toolbar: { show: true, tools: { download: true, zoom: true, pan: true, reset: true } },
-      zoom: { enabled: true },
-      animations: { enabled: false },
-    },
-    dataLabels: { enabled: false },
-    stroke: { curve: "smooth", width: 2 },
-    colors: ["#e74c3c"],
-    series: [{ name: "Drawdown (%)", data: seriesData }],
-    xaxis: {
-      type: "datetime",
-      labels: { datetimeUTC: false, style: { colors: "#555", fontSize: "11px" } },
-      axisBorder: { show: false },
-      axisTicks: { show: false },
-    },
-    yaxis: {
-      labels: {
-        formatter: (value) => `${Number(value).toFixed(2)}%`,
-        style: { colors: "#555", fontSize: "11px" },
-      },
-      min: minVal * 1.05,
-      max: 0,
-    },
-    tooltip: {
-      shared: true,
-      intersect: false,
-      custom: ({ dataPointIndex }) => {
-        const item = data[dataPointIndex];
-        if (!item) return "";
-        const ddPct = Number(item.drawdown_pct || 0);
-        const peak = Number(item.peak_value ?? 0);
-        const value = Number(item.bottom_value ?? 0);
-        const ddRupee = item.drawdown_rupee != null ? Number(item.drawdown_rupee) : peak && value ? value - peak : null;
-        const recovery = value > 0 && peak > value ? (peak / value - 1) * 100 : 0;
-        const inDd = ddPct < -0.005;
-        const RED = "#e11d48";
-        const parsed = /^\d{4}-\d{2}-\d{2}$/.test(item.date) ? new Date(`${item.date}T00:00:00`) : null;
-        const when = parsed
-          ? parsed.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
-          : String(item.date || "--");
-        const rupee = (v: number) => `${v < 0 ? "−" : ""}₹${Math.abs(v).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
-        const line = (name: string, val: string, color = "var(--nx-heading)", strong = false) => `
-          <div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;white-space:nowrap;padding:2px 0;">
-            <span style="font-size:12px;color:var(--nx-body);">${name}</span>
-            <span style="font-size:${strong ? "14px" : "12.5px"};font-weight:${strong ? 800 : 600};color:${color};font-variant-numeric:tabular-nums;">${val}</span>
-          </div>`;
-        return `
-          <div class="sbt-eq-tip" style="box-sizing:border-box;width:240px;padding:11px 13px;background:var(--nx-card);border:1px solid var(--nx-border);border-radius:14px;box-shadow:0 18px 40px -16px rgba(1,19,22,.45);font-family:Inter,sans-serif;">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-              <div style="min-width:0;">
-                <div style="font-size:13.5px;font-weight:700;color:var(--nx-heading);white-space:nowrap;">${when}</div>
-                <div style="font-size:11px;color:var(--nx-muted);white-space:nowrap;">${periodLabel} drawdown</div>
-              </div>
-              <span style="flex:none;white-space:nowrap;padding:2px 8px;border-radius:999px;font-size:10.5px;font-weight:700;color:${inDd ? RED : "#16a34a"};border:1px solid ${inDd ? RED : "#16a34a"}55;">
-                ${inDd ? "In drawdown" : "At peak"}
-              </span>
-            </div>
-            <div style="height:1px;background:var(--nx-border);margin:9px 0 4px;"></div>
-            ${line("Drawdown", `${inDd ? "−" : ""}${Math.abs(ddPct).toFixed(2)}%`, inDd ? RED : "var(--nx-heading)", true)}
-            ${ddRupee != null && inDd ? line("Drawdown ₹", rupee(ddRupee), RED) : ""}
-            ${value > 0 ? line("Portfolio value", rupee(value)) : ""}
-            ${peak > 0 ? line("Peak value", rupee(peak)) : ""}
-            ${inDd && recovery > 0 ? line("Recovery needed", `+${recovery.toFixed(2)}%`) : ""}
-          </div>`;
-      },
-    },
-    fill: {
-      type: "gradient",
-      gradient: { shadeIntensity: 1, opacityFrom: 0.35, opacityTo: 0.08, stops: [0, 90, 100] },
-    },
-    title: {
-      text: `${periodLabel} Drawdown Curve`,
-      align: "left",
-      style: { color: "#b42318", fontWeight: "bold", fontSize: "16px" },
-    },
-  };
-  return { options, series: options.series || [] };
-}
-
-// One id per backtest result object, used in the charts' keys so every new run builds fresh charts
-// (Apex's in-place updateOptions keeps the previous run's tooltip closures).
-const resultIds = new WeakMap<object, number>();
-let nextResultId = 0;
-function resultId(result: object | null | undefined) {
-  if (!result) return 0;
-  let id = resultIds.get(result);
-  if (id === undefined) {
-    nextResultId += 1;
-    id = nextResultId;
-    resultIds.set(result, id);
-  }
-  return id;
-}
-
 // ── Backtest form building blocks (Nexora tokens: light/dark follow ThemeContext) ──
-const SBT_INPUT =
-  "h-10 w-full rounded-lg border border-border bg-card px-3 text-sm text-heading outline-none transition placeholder:text-muted hover:border-primary/50 focus:border-primary focus:ring-4 focus:ring-primary/15 disabled:cursor-not-allowed disabled:bg-surface disabled:opacity-60";
-// Theme dropdown (components/form/Select: portal menu, keyboard, Nexora colours), sized like the inputs.
-const SBT_SELECT_PROPS = {
-  className: "h-10! min-h-10 rounded-lg! px-3! text-sm shadow-none! hover:border-primary/50 focus:border-primary! focus:ring-4! focus:ring-primary/15!",
-  menuClassName: "p-1.5 shadow-[0_18px_40px_-18px_rgba(1,19,22,0.45)]",
-  optionClassName: "rounded-lg py-2.5",
-  selectedOptionClassName: "rounded-lg py-2.5",
-} as const;
-const SCORE_MODELS = [
-  { value: "current", label: "Current EOD Score" },
-  { value: "old", label: "Old EOD Score" },
-];
-
-// ── Monthly Breakup (Realized Profit%): heatmap table in the crypto Year-wise Returns style ──
-type MonthlyRoi = ReturnType<typeof prepareMtmMonthlyRoi>;
-type BreakupMode = "realized" | "mtm";
-
-function MonthlyBreakup({ realized, mtm }: { realized: MonthlyRoi; mtm: MonthlyRoi }) {
-  const [mode, setMode] = useState<BreakupMode>("realized");
-  const monthlyRoi = mode === "realized" ? realized : mtm;
-  const cells: { year: string; month: number; value: number }[] = [];
-  monthlyRoi.years.forEach((year) =>
-    MONTHS.forEach((_, i) => {
-      if (hasMonthlyRoiEntry(monthlyRoi.dataMap, year, i)) cells.push({ year: String(year), month: i, value: Number(monthlyRoi.dataMap[year]?.[i + 1] || 0) });
-    }),
-  );
-  const best = cells.reduce<(typeof cells)[number] | null>((b, c) => (!b || c.value > b.value ? c : b), null);
-  const worst = cells.reduce<(typeof cells)[number] | null>((w, c) => (!w || c.value < w.value ? c : w), null);
-  const positive = cells.filter((c) => c.value > 0).length;
-  const th = "border-b-2 border-border px-2.5 pb-2.5 pt-1 text-[11px] font-bold uppercase tracking-[0.08em] text-muted";
-  const up = "text-green-600 dark:text-green-400";
-  const down = "text-red-500 dark:text-red-400";
-
-  return (
-    <div className={SCANNER_CARD_CLS}>
-      <ScannerSectionHead
-        icon={<CalendarDays className="size-[18px]" aria-hidden="true" />}
-        title="Monthly Breakup"
-        caption={
-          mode === "realized"
-            ? "Realized profit % by month (booked when positions are sold) · hover a value for capital and profit"
-            : "Portfolio return % by month (month-end value vs previous month-end, open positions at market value) · same as the report's Monthly tab"
-        }
-        right={
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px]">
-            <SegmentedToggle
-              value={mode}
-              onChange={(v) => setMode(v as BreakupMode)}
-              options={[{ value: "realized", label: "Realized P&L" }, { value: "mtm", label: "Portfolio Value (MTM)" }]}
-            />
-            {best ? (
-              <span className="inline-flex items-center gap-1.5 text-muted">
-                <TrendingUp className={`size-4 ${up}`} aria-hidden="true" /> Best
-                <span className="font-semibold text-heading">{MONTHS[best.month]} {best.year}</span>
-                <span className={`font-bold tabular-nums ${up}`}>{best.value > 0 ? "+" : ""}{formatPercent(best.value)}%</span>
-              </span>
-            ) : null}
-            {worst ? (
-              <span className="inline-flex items-center gap-1.5 border-l border-border pl-4 text-muted">
-                <TrendingDown className={`size-4 ${down}`} aria-hidden="true" /> Worst
-                <span className="font-semibold text-heading">{MONTHS[worst.month]} {worst.year}</span>
-                <span className={`font-bold tabular-nums ${down}`}>{formatPercent(worst.value)}%</span>
-              </span>
-            ) : null}
-            {cells.length ? (
-              <span className="border-l border-border pl-4 text-muted">
-                <span className="font-bold tabular-nums text-heading">{positive}</span>/{cells.length} months positive
-              </span>
-            ) : null}
-          </div>
-        }
-      />
-      {monthlyRoi.years.length ? (
-        <div className="overflow-x-auto [scrollbar-width:thin]">
-          <table className="w-full min-w-[1180px] border-separate border-spacing-0 text-[13px]">
-            <thead>
-              <tr>
-                <th className={`${th} text-left`}>Year</th>
-                {MONTHS.map((month) => <th key={month} className={`${th} text-center`}>{month}</th>)}
-                <th className={`${th} text-right`}>Total</th>
-              </tr>
-            </thead>
-            <tbody>
-              {monthlyRoi.years.map((year) => {
-                // realized: sum of the months · MTM: year's closing value against its opening value
-                const total = Number(monthlyRoi.yearTotals[year] || 0);
-                return (
-                  <tr key={year} className="group">
-                    <td className="border-b border-border px-2.5 py-3 align-middle font-heading text-[15px] font-bold text-heading">
-                      <span className="border-l-2 border-primary pl-2">{year}</span>
-                    </td>
-                    {MONTHS.map((month, index) => {
-                      const hasRoi = hasMonthlyRoiEntry(monthlyRoi.dataMap, year, index);
-                      const value = Number(monthlyRoi.dataMap[year]?.[index + 1] || 0);
-                      const detail = monthlyRoi.detailMap[year]?.[index + 1];
-                      return (
-                        <td key={`${year}-${month}`} className="border-b border-border px-2 py-3 text-center align-middle">
-                          {hasRoi ? (
-                            <MonthTip
-                              label={`${MONTHS[index]} ${year}`}
-                              value={value}
-                              detail={detail}
-                            >
-                              <span className={`sbt-bounce inline-flex cursor-default items-center gap-0.5 rounded py-0.5 font-heading text-[15px] font-bold tabular-nums underline decoration-dotted decoration-1 underline-offset-4 ${value >= 0 ? up : down}`}>
-                                <span className="text-[9px] no-underline" aria-hidden="true">{value >= 0 ? "▲" : "▼"}</span>
-                                {formatPercent(Math.abs(value))}%
-                              </span>
-                            </MonthTip>
-                          ) : (
-                            <span className="font-heading text-[15px] font-semibold text-muted" aria-label={mode === "realized" ? "No trades this month" : "No change this month"}>-</span>
-                          )}
-                        </td>
-                      );
-                    })}
-                    <td className="border-b border-border px-2.5 py-3 text-right align-middle">
-                      <span className={`font-heading text-[15px] font-extrabold tabular-nums ${total >= 0 ? up : down}`}>
-                        {total > 0 ? "+" : ""}{formatPercent(total)}%
-                      </span>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      ) : (
-        <p className="py-8 text-center text-[13px] text-muted">No monthly returns yet.</p>
-      )}
-    </div>
-  );
-}
-
-/** Hover / focus card for a month: CC (capital at month start), OP (cumulative profit before the
- * month), P (this month's profit) — see prepareRealizedMonthlyRoi / prepareMtmMonthlyRoi. Portalled
- * with fixed positioning so the table's scroll container can't clip it. */
-function MonthTip({ label, value, detail, children }: {
-  label: string;
-  value: number;
-  detail?: { cc: number; op: number; pnl: number } | null;
-  children: ReactNode;
-}) {
-  const ref = useRef<HTMLSpanElement>(null);
-  const hideTimer = useRef<number | null>(null);
-  const [pos, setPos] = useState<{ left: number; top: number; below: boolean } | null>(null);
-  const cancelHide = () => {
-    if (hideTimer.current !== null) {
-      window.clearTimeout(hideTimer.current);
-      hideTimer.current = null;
-    }
-  };
-  const show = () => {
-    cancelHide();
-    const r = ref.current?.getBoundingClientRect();
-    if (!r) return;
-    const below = r.top < 150;   // not enough room above: open below the value
-    const left = Math.min(Math.max(r.left + r.width / 2, 145), window.innerWidth - 145);
-    setPos({ left, top: below ? r.bottom + 6 : r.top - 6, below });
-  };
-  // small grace period so the pointer can travel from the value onto the tooltip without it closing
-  const scheduleHide = () => {
-    cancelHide();
-    hideTimer.current = window.setTimeout(() => setPos(null), 160);
-  };
-  useEffect(() => () => cancelHide(), []);
-  const tone = (n: number) => (n >= 0 ? "text-green-600 dark:text-green-400" : "text-red-500 dark:text-red-400");
-  return (
-    <span ref={ref} tabIndex={0} onMouseEnter={show} onMouseLeave={scheduleHide} onFocus={show} onBlur={scheduleHide} className="sbt-tip-trigger inline-block rounded outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
-      {children}
-      {pos && detail
-        ? createPortal(
-            <div
-              role="tooltip"
-              onMouseEnter={cancelHide}
-              onMouseLeave={scheduleHide}
-              className="fixed z-[70] w-[270px] rounded-xl border border-border bg-card p-3 text-left shadow-[0_18px_40px_-16px_rgba(1,19,22,0.45)]"
-              style={{ left: pos.left, top: pos.top, transform: `translate(-50%, ${pos.below ? "0" : "-100%"})` }}
-            >
-              <div className="mb-2 flex items-center justify-between border-b border-border pb-2">
-                <span className="font-heading text-[13px] font-bold text-heading">{label}</span>
-                <span className={`font-heading text-[13px] font-bold tabular-nums ${tone(value)}`}>{value > 0 ? "+" : ""}{formatPercent(value)}%</span>
-              </div>
-              <dl className="space-y-1.5 text-[12px] tabular-nums">
-                <div className="flex items-center justify-between gap-4"><dt className="whitespace-nowrap text-muted">Capital at month start (CC)</dt><dd className="whitespace-nowrap font-semibold text-heading">₹{formatInt(detail.cc)}</dd></div>
-                <div className="flex items-center justify-between gap-4"><dt className="whitespace-nowrap text-muted">Profit till last month (OP)</dt><dd className={`whitespace-nowrap font-semibold ${tone(detail.op)}`}>₹{formatInt(detail.op)}</dd></div>
-                <div className="flex items-center justify-between gap-4"><dt className="whitespace-nowrap text-muted">Profit this month (P)</dt><dd className={`whitespace-nowrap font-semibold ${tone(detail.pnl)}`}>₹{formatInt(detail.pnl)}</dd></div>
-              </dl>
-            </div>,
-            document.body,
-          )
-        : null}
-    </span>
-  );
-}
-
-function SegmentedToggle({ value, onChange, options }: { value: string; onChange: (value: string) => void; options: { value: string; label: string }[] }) {
-  return (
-    <div className="inline-flex rounded-lg border border-border bg-surface p-0.5" role="tablist">
-      {options.map((o) => (
-        <button
-          key={o.value}
-          type="button"
-          role="tab"
-          aria-selected={value === o.value}
-          onClick={() => onChange(o.value)}
-          className={`rounded-md px-3 py-1.5 text-[12.5px] font-semibold transition ${
-            value === o.value ? "bg-card text-primary shadow-[0_1px_2px_rgba(16,24,40,0.08)]" : "text-muted hover:text-heading"
-          }`}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function ToggleSwitch({ checked, onChange, label }: { checked: boolean; onChange: (value: boolean) => void; label: string }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus:outline-none focus-visible:ring-4 focus-visible:ring-primary/20 ${checked ? "bg-primary" : "bg-border"}`}
-    >
-      <span className={`inline-block size-5 rounded-full bg-white shadow transition-transform ${checked ? "translate-x-[22px]" : "translate-x-0.5"}`} />
-    </button>
-  );
-}
-
-function FormSection({
-  icon: Icon, title, hint, toggle, className = "", children,
-}: {
-  icon: LucideIcon;
-  title: string;
-  hint?: string;
-  toggle?: { checked: boolean; onChange: (value: boolean) => void; label: string };
-  className?: string;
-  children: ReactNode;
-}) {
-  const off = toggle ? !toggle.checked : false;
-  return (
-    <div className={`rounded-xl border border-border bg-surface/60 p-4 transition ${toggle?.checked ? "ring-1 ring-primary/25" : ""} ${className}`}>
-      <div className="mb-3.5 flex items-start justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <span className={`flex size-8 items-center justify-center rounded-lg ${off ? "bg-border/60 text-muted" : "bg-primary/12 text-primary"}`}>
-            <Icon className="size-4" aria-hidden="true" />
-          </span>
-          <div>
-            <h4 className="font-heading text-sm font-semibold text-heading">{title}</h4>
-            {hint ? <p className="text-[11.5px] text-muted">{hint}</p> : null}
-          </div>
-        </div>
-        {toggle ? (
-          <div className="flex items-center gap-2">
-            <span className={`text-[11px] font-semibold uppercase tracking-wide ${toggle.checked ? "text-primary" : "text-muted"}`}>{toggle.checked ? "On" : "Off"}</span>
-            <ToggleSwitch checked={toggle.checked} onChange={toggle.onChange} label={toggle.label} />
-          </div>
-        ) : null}
-      </div>
-      <div className={`grid gap-3 sm:grid-cols-2 ${off ? "opacity-60" : ""}`}>{children}</div>
-    </div>
-  );
-}
-
-function FormField({
-  label, required, prefix, suffix, className = "", children,
-}: {
-  label: string;
-  required?: boolean;
-  prefix?: string;
-  suffix?: string;
-  className?: string;
-  children: ReactNode;
-}) {
-  return (
-    <label className={`block ${className}`}>
-      <span className="mb-1.5 block text-[11.5px] font-semibold uppercase tracking-[0.04em] text-muted">
-        {label}
-        {required ? <span className="ml-0.5 text-red-500">*</span> : null}
-      </span>
-      <span className="relative block">
-        {prefix ? <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-muted">{prefix}</span> : null}
-        {children}
-        {suffix ? <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-muted">{suffix}</span> : null}
-      </span>
-    </label>
-  );
-}
-
 function MultiSelectField({
   label,
   options,
@@ -1342,7 +622,7 @@ function MultiSelectField({
 
   return (
     <div className={`scanner-field scanner-eod-multi-field ${isOpen ? "scanner-eod-multi-field-open" : ""}`} ref={rootRef}>
-      <label>{label}*</label>
+      <label>{label}* <InfoTip label={label} /></label>
       <button type="button" className="scanner-eod-multi-trigger" onClick={() => setIsOpen((current) => !current)}>
         <span className={selectedLabels.length ? "" : "scanner-eod-multi-placeholder"}>{triggerLabel}</span>
         <span className={`scanner-eod-multi-caret ${isOpen ? "open" : ""}`}>▾</span>
@@ -1374,29 +654,7 @@ function MultiSelectField({
 // Backtest form polish that Tailwind classes can't express (select chevron, native pickers on dark,
 // and the shared Index multi-select restyled to match the new inputs).
 const SBT_STYLES = `
-@keyframes sbt-bounce {
-  0% { transform: translateY(0) scale(1); }
-  30% { transform: translateY(-5px) scale(1.07); }
-  55% { transform: translateY(0) scale(1); }
-  72% { transform: translateY(-2px) scale(1.02); }
-  86% { transform: translateY(0) scale(1); }
-  94% { transform: translateY(-0.5px); }
-  100% { transform: translateY(0) scale(1); }
-}
-.scanner-backtest-page .sbt-bounce { display: inline-flex; transform-origin: center bottom; }
-.scanner-backtest-page .sbt-tip-trigger:hover .sbt-bounce,
-.scanner-backtest-page .sbt-tip-trigger:focus-visible .sbt-bounce { animation: sbt-bounce .9s cubic-bezier(.33, .9, .45, 1) .1s both; }
-/* the equity tooltip draws its own card: drop Apex's wrapper box (light and dark) */
-.scanner-backtest-page .apexcharts-tooltip:has(.sbt-eq-tip),
-.dark .scanner-backtest-page .apexcharts-tooltip.apexcharts-theme-light:has(.sbt-eq-tip),
-.dark .scanner-backtest-page .apexcharts-tooltip.apexcharts-theme-dark:has(.sbt-eq-tip) {
-  background: transparent !important; border: 0 !important; box-shadow: none !important; overflow: visible !important;
-}
-@media (prefers-reduced-motion: reduce) {
-  .scanner-backtest-page .sbt-tip-trigger:hover .sbt-bounce,
-  .scanner-backtest-page .sbt-tip-trigger:focus-visible .sbt-bounce { animation: none; }
-}
-.scanner-backtest-page .sbt-form .sbt-multi .scanner-field { margin: 0; }
+${CHART_STYLES}.scanner-backtest-page .sbt-form .sbt-multi .scanner-field { margin: 0; }
 .scanner-backtest-page .sbt-form .sbt-multi .scanner-field > label {
   display: block; margin: 0 0 6px; font-size: 11.5px; font-weight: 600; letter-spacing: .04em;
   text-transform: uppercase; color: var(--nx-muted);
@@ -2117,15 +1375,42 @@ const scopedStyles = scopeCss(
   ".scanner-backtest-page",
 );
 
+const resultTabClass = (active: boolean) =>
+  `-mb-px inline-flex h-11 items-center gap-2 border-b-[3px] px-4 text-sm font-semibold transition ${
+    active ? "border-primary text-primary" : "border-transparent text-muted hover:text-heading"
+  }`;
+
+/** Shown in a results tab while there is nothing to show yet. */
+function ResultPlaceholder({ busy, title, hint }: { busy: boolean; title: string; hint: string }) {
+  const Icon = busy ? Loader2 : BarChart3;
+  return (
+    <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border bg-card px-4 py-14 text-center">
+      <span className="flex size-12 items-center justify-center rounded-xl bg-primary/10 text-primary">
+        <Icon className={`size-6 ${busy ? "animate-spin" : ""}`} aria-hidden="true" />
+      </span>
+      <p className="font-heading text-[15px] font-bold text-heading">{title}</p>
+      <p className="text-[13px] text-muted">{hint}</p>
+    </div>
+  );
+}
+
 export default function ScannerBacktestPage() {
   const { strategyId = "" } = useParams();
+  const location = useLocation();
   const [form, setForm] = useState<FormState>(DEFAULT_FORM);
   // live check of the scoring formula: Score / Run Backtest stay disabled while it is invalid
   const formulaIssue = useMemo(() => validateFormula(form.formula), [form.formula]);
+  const priceIssue = priceFilterIssue(form);
+  // results area below the form
+  const [resultTab, setResultTab] = useState<"backtest" | "score">("backtest");
+  const [scoredKey, setScoredKey] = useState("");
+  // the price filter the shown picks were scored with: that is what an investment saves,
+  // even if the form is edited afterwards
+  const [scoredPrice, setScoredPrice] = useState<Pick<FormState, "sectors" | "stock_rollover" | "price_filter_status" | "stock_price_min" | "stock_price_max"> | null>(null);
   const [indexes, setIndexes] = useState<OptionItem[]>([]);
   // Stock Universe → Index: only indices with constituent history (GET /universes); Regime Index keeps the full list
   const [universes, setUniverses] = useState<OptionItem[]>([]);
-  const [, setSectors] = useState<OptionItem[]>([]);
+  const [sectors, setSectors] = useState<OptionItem[]>([]);
   const [scoreLoading, setScoreLoading] = useState(false);
   const [backtestLoading, setBacktestLoading] = useState(false);
   const [notice, setNotice] = useState<ToastMessage | null>(null);
@@ -2136,11 +1421,19 @@ export default function ScannerBacktestPage() {
   const [investmentResult, setInvestmentResult] = useState<InvestmentStock[]>([]);
   const [investSummary, setInvestSummary] = useState<InvestmentSummary | null>(null);
   const [investLoading, setInvestLoading] = useState(false);
+  // daily backtest credits (scanner/credits.py): admins unlimited, others N per IST day
+  const { user: authUser } = useAuth();
+  const isInvestor = authUser?.role === "investor";
+  const scannerAccess = useScannerAccess();
+  const creditsLeft = scannerAccess && !scannerAccess.unlimited ? scannerAccess.remaining ?? 0 : null;
+  const outOfCredits = creditsLeft !== null && creditsLeft <= 0;
   const [investModalOpen, setInvestModalOpen] = useState(false);
   const [investStrategyName, setInvestStrategyName] = useState("");
-  const [investPortfolioOptions, setInvestPortfolioOptions] = useState<Array<{ value: string; label: string }>>([
-    { value: "__new__", label: "Add New Portfolio" },
+  const [investPortfolioOptions, setInvestPortfolioOptions] = useState<PortfolioNode[]>([
+    { value: "__new__", label: "Add New Portfolio", parentId: "" },
   ]);
+  // parent of the new portfolio being created ("" = top level)
+  const [investParentId, setInvestParentId] = useState("");
   const [investPortfolioSelection, setInvestPortfolioSelection] = useState("__new__");
   const [investPortfolioName, setInvestPortfolioName] = useState("");
   const [investPortfolioLoading, setInvestPortfolioLoading] = useState(false);
@@ -2150,7 +1443,6 @@ export default function ScannerBacktestPage() {
   const [investSelectedBroker, setInvestSelectedBroker] = useState("paper_trade");
   const [investBrokerLoading, setInvestBrokerLoading] = useState(false);
   // NAV + drawdown charts share one Daily / Weekly switch (shown on both cards)
-  const [chartPeriod, setChartPeriod] = useState<ChartPeriod>("daily");
 
   function showNotice(variant: ToastMessage["variant"], message: string, title?: string) {
     setNotice({
@@ -2185,14 +1477,14 @@ export default function ScannerBacktestPage() {
           const all = normalizeIndexes(indexItems);
           setIndexes(all);
           // fallback until /universes answers (older backend): the known universes out of /indexes
-          setUniverses((current) => (current.length ? current : all.filter((item) => BACKTEST_INDEX_VALUES.has(item.value))));
+          setUniverses((current) => (current.length ? current : all.filter((item) => BACKTEST_INDEX_VALUES.has(item.value)).map((item) => ({ ...item, label: universeName(item.value) }))));
         }
         try {
           const universesResponse = await fetch(`${SIGMA_API_BASE}/universes`);
           if (universesResponse.ok) {
             const universesJson = (await universesResponse.json()) as MetaResponse<IndexItem> | IndexItem[];
             const universeItems = Array.isArray(universesJson) ? universesJson : (universesJson?.items || []);
-            const normalized = normalizeIndexes(universeItems).map((item, i) => ({ ...item, label: String(universeItems[i]?.label ?? item.label) }));
+            const normalized = normalizeIndexes(universeItems).map((item) => ({ ...item, label: universeName(item.value) }));
             if (normalized.length) setUniverses(normalized);
           }
         } catch {
@@ -2209,6 +1501,18 @@ export default function ScannerBacktestPage() {
     load();
   }, []);
 
+  // coming from EOD Score → Invest Now: start from that score setup, the rest stays at the defaults
+  useEffect(() => {
+    const pre = (location.state as { fromEodScore?: Partial<FormState> } | null)?.fromEodScore;
+    if (!pre || strategyId) return;
+    setForm({ ...DEFAULT_FORM, ...pre });
+    setBacktestResult(null);
+    setScoreResult([]);
+    setNotice({ id: Date.now(), variant: "info", message: "Filled from EOD Score. Set rebalance, regime filter and the rest, then run the backtest and invest." });
+    window.history.replaceState({ ...window.history.state, usr: null }, "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     if (!strategyId) return;
 
@@ -2217,7 +1521,7 @@ export default function ScannerBacktestPage() {
     const loadPortfolioSettings = async () => {
       try {
         setNotice(null);
-        const response = await fetch(`${SIGMA_API_BASE}/portfolio_settings/${encodeURIComponent(strategyId)}`);
+        const response = await authFetch(`${SIGMA_API_BASE}/portfolio_settings/${encodeURIComponent(strategyId)}`);
         const json = await response.json().catch(() => ({}));
         if (!response.ok) {
           throw new Error(json?.detail || "Unable to load portfolio settings.");
@@ -2251,7 +1555,7 @@ export default function ScannerBacktestPage() {
     const loadPortfolios = async () => {
       try {
         setInvestPortfolioLoading(true);
-        const response = await fetch(`${SIGMA_API_BASE}/get_portfolio`);
+        const response = await authFetch(`${SIGMA_API_BASE}/get_portfolio`);
         const json = await response.json().catch(() => []);
         if (!response.ok) throw new Error("Failed to load portfolios.");
         if (!active) return;
@@ -2261,15 +1565,15 @@ export default function ScannerBacktestPage() {
           .map((item) => {
             const value = String(item?._id || "").trim();
             const label = String(item?.name || "").trim();
-            return value && label ? { value, label } : null;
+            return value && label ? { value, label, parentId: String(item?.parent_id || "") } : null;
           })
-          .filter((item): item is { value: string; label: string } => !!item);
+          .filter((item): item is PortfolioNode => !!item);
 
         const unique = Array.from(new Map(items.map((item) => [item.value, item])).values());
-        setInvestPortfolioOptions([{ value: "__new__", label: "Add New Portfolio" }, ...unique]);
+        setInvestPortfolioOptions([{ value: "__new__", label: "Add New Portfolio", parentId: "" }, ...unique]);
       } catch {
         if (!active) return;
-        setInvestPortfolioOptions([{ value: "__new__", label: "Add New Portfolio" }]);
+        setInvestPortfolioOptions([{ value: "__new__", label: "Add New Portfolio", parentId: "" }]);
       } finally {
         if (active) setInvestPortfolioLoading(false);
       }
@@ -2278,7 +1582,7 @@ export default function ScannerBacktestPage() {
     const loadBrokers = async () => {
       try {
         setInvestBrokerLoading(true);
-        const response = await fetch(`${API_BASE}/broker-configurations?broker_type=live`);
+        const response = LIVE_BROKERS_ENABLED ? await fetch(`${API_BASE}/broker-configurations?broker_type=live`) : new Response("{}");
         const json = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error("Failed to load brokers.");
         if (!active) return;
@@ -2299,7 +1603,7 @@ export default function ScannerBacktestPage() {
 
         setInvestBrokerOptions([
           { value: "paper_trade", label: "Virtual (Paper Trade)", brokerType: "paper", isLoggedIn: true },
-          ...liveOptions,
+          ...(LIVE_BROKERS_ENABLED ? liveOptions : []),
         ]);
       } catch {
         if (!active) return;
@@ -2327,15 +1631,57 @@ export default function ScannerBacktestPage() {
     }
   }, [investBrokerOptions, investSelectedBroker]);
 
-  // benchmark the shown result was run against (label from the index list)
-  const benchmarkValue = backtestResult?.benchmark_index || form.benchmark_index || form.regime_filter_indexes;
+  // the benchmark the result was run against; the NAV chart's dropdown can switch it without a new run
+  const resultBenchmark = backtestResult?.benchmark_index || form.benchmark_index || form.regime_filter_indexes;
+  const [pickedBenchmark, setPickedBenchmark] = useState("");
+  const benchmarkValue = pickedBenchmark || resultBenchmark;
   const benchmarkLabel = indexes.find((i) => i.value === benchmarkValue)?.label ?? benchmarkValue.replace(/_/g, " ").toUpperCase();
+  // closes of the picked benchmark by date, fetched once per index
+  const [benchmarkCloses, setBenchmarkCloses] = useState<Record<string, Array<{ date: string; close: number }>>>({});
+  const [benchmarkLoading, setBenchmarkLoading] = useState(false);
+  // a new result starts on its own benchmark again
+  useEffect(() => { setPickedBenchmark(""); }, [backtestResult]);
   // day-by-day series for the local report and drawdown; results from an older backend
   // (no daily_equity_json) fall back to the month-end equity curve
-  const dailyEquity = useMemo(
+  const resultEquity = useMemo(
     () => (backtestResult?.daily_equity_json?.length ? backtestResult.daily_equity_json : backtestResult?.equity_curve_json),
     [backtestResult?.daily_equity_json, backtestResult?.equity_curve_json],
   );
+  // with another benchmark picked, every day's index value becomes that index's last close on or before the day
+  const dailyEquity = useMemo(() => {
+    const closes = pickedBenchmark ? benchmarkCloses[pickedBenchmark] : undefined;
+    if (!resultEquity || !closes?.length) return resultEquity;
+    let at = -1;
+    return resultEquity.map((row) => {
+      while (at + 1 < closes.length && closes[at + 1].date <= row.date.slice(0, 10)) at += 1;
+      return at >= 0 ? { ...row, index: closes[at].close } : row;
+    });
+  }, [resultEquity, pickedBenchmark, benchmarkCloses]);
+  const changeBenchmark = async (value: string) => {
+    if (!value || value === benchmarkValue) return;
+    if (value === resultBenchmark) {
+      setPickedBenchmark("");
+      return;
+    }
+    if (!benchmarkCloses[value]) {
+      const first = resultEquity?.[0]?.date?.slice(0, 10);
+      const last = resultEquity?.[resultEquity.length - 1]?.date?.slice(0, 10);
+      if (!first || !last) return;
+      setBenchmarkLoading(true);
+      try {
+        const response = await fetch(`${SIGMA_API_BASE}/index_closes?index=${encodeURIComponent(value)}&from=${first}&to=${last}`);
+        const json = await response.json().catch(() => ({}));
+        if (!response.ok || !json?.items?.length) throw new Error("No price data for this index.");
+        setBenchmarkCloses((current) => ({ ...current, [value]: json.items }));
+      } catch (error) {
+        showErrorNotice(error instanceof Error ? error.message : "Unable to load this benchmark.");
+        return;
+      } finally {
+        setBenchmarkLoading(false);
+      }
+    }
+    setPickedBenchmark(value);
+  };
   // Monthly Breakup tabs: realized P&L (default, backend monthly_roi) and portfolio value (MTM) —
   // the MTM tab is built from the same daily values as the report, so the two always agree
   const monthlyRoi = useMemo(
@@ -2347,57 +1693,17 @@ export default function ScannerBacktestPage() {
     () => buildDailyPerformanceRows(dailyEquity, Number(form.starting_capital || 0)),
     [dailyEquity, form.starting_capital],
   );
-  // weekly / monthly views: each period's close, for both charts, so the NAV tooltip's drawdown
-  // matches the drawdown chart
-  const chartEquity = useMemo(
-    () => (chartPeriod === "daily" ? dailyEquity : periodCloses(dailyEquity, chartPeriod)),
-    [dailyEquity, chartPeriod],
-  );
   const localDailyDrawdown = useMemo(() => buildDailyDrawdownFromEquity(dailyEquity), [dailyEquity]);
-  const chartDrawdown = useMemo(() => buildDailyDrawdownFromEquity(chartEquity), [chartEquity]);
-  const worstOf = (rows: DrawdownItem[]) =>
-    rows.length ? rows.reduce((worst, item) => (Number(item.drawdown_pct || 0) < Number(worst.drawdown_pct || 0) ? item : worst)) : null;
-  // KPI card: daily (the true maximum); chart header: the shown period
-  const maxLocalDrawdown = useMemo(() => worstOf(localDailyDrawdown), [localDailyDrawdown]);
-  const maxChartDrawdown = useMemo(() => worstOf(chartDrawdown), [chartDrawdown]);
-  const drawdownChart = useMemo(
-    () => createDrawdownChart(chartDrawdown, CHART_PERIOD_OPTIONS.find((o) => o.value === chartPeriod)?.label ?? "Daily"),
-    [chartDrawdown, chartPeriod],
-  );
-
-  // NAV chart on the same values as the drawdown chart (daily, or weekly closes), so its tooltip's
-  // "Drawdown from peak" matches the drawdown chart (month-end points miss intra-month peaks/lows)
-  const equityChart = useMemo(
-    () => createEquityChart(chartEquity, Number(form.starting_capital || 0), benchmarkLabel),
-    [chartEquity, form.starting_capital, benchmarkLabel],
-  );
-
-  // whole-period return of the strategy and of the index, from the equity curve's first/last points
-  const navSummary = useMemo(() => {
-    const rows = dailyEquity || [];
-    const first = (key: "portfolio" | "index") => Number(rows.find((r) => Number(r[key] || 0) > 0)?.[key] || 0);
-    const last = (key: "portfolio" | "index") => Number([...rows].reverse().find((r) => Number(r[key] || 0) > 0)?.[key] || 0);
-    const p0 = first("portfolio"), p1 = last("portfolio"), i0 = first("index"), i1 = last("index");
-    if (!p0 || !i0) return null;
-    return { strategy: (p1 / p0 - 1) * 100, index: (i1 / i0 - 1) * 100 };
-  }, [dailyEquity]);
-
-  const { theme } = useTheme();
-  const isDark = theme === "dark";
-  const equityOptions = useMemo(
-    () => scannerChartLook(equityChart.options, isDark, { colors: [CHART_GREEN, CHART_BENCHMARK], filled: [true, false] }),
-    [equityChart.options, isDark],
-  );
-  const drawdownOptions = useMemo(
-    () => scannerChartLook(drawdownChart.options, isDark, { colors: [CHART_RED] }),
-    [drawdownChart.options, isDark],
-  );
-
+  // KPI card: daily (the true maximum)
+  const maxLocalDrawdown = useMemo(() => worstDrawdown(localDailyDrawdown), [localDailyDrawdown]);
+  // the uncorrelated asset only works with the regime filter on: it is where the filter parks the money
+  const hedgeOn = form.regime_filter_status && form.uncorrelated_asset_status;
   const setField = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setForm((current) => ({ ...current, [key]: value }));
   };
 
   const resetForm = () => {
+    setResultTab("backtest");
     setForm(DEFAULT_FORM);
     setNotice(null);
     setBacktestResult(null);
@@ -2407,12 +1713,13 @@ export default function ScannerBacktestPage() {
     setInvestModalOpen(false);
     setInvestStrategyName("");
     resetInvestModalState();
-    setChartPeriod("daily");
   };
 
 
   const getScore = async () => {
+    setResultTab("score");
     if (formulaIssue) { showErrorNotice(`Scoring formula: ${formulaIssue}`); return; }
+    if (priceIssue) { showErrorNotice(priceIssue); return; }
     setScoreLoading(true);
     setNotice(null);
     try {
@@ -2427,10 +1734,12 @@ export default function ScannerBacktestPage() {
       }
       const stocks = json.stocks_scored || [];
       setScoreResult(normalizeScoreStocks(stocks));
+      setScoredKey(JSON.stringify(buildScorePayload(form)));
+      setScoredPrice({ sectors: form.sectors, stock_rollover: form.stock_rollover, price_filter_status: form.price_filter_status, stock_price_min: form.stock_price_min, stock_price_max: form.stock_price_max });
       const totalCapital = Number(form.starting_capital || 0);
       const topN = Number(form.entry_rank || 0);
       if (stocks.length > 0 && totalCapital > 0 && topN > 0) {
-        const { portfolio, summary } = generatePortfolio(stocks, totalCapital, topN, form.reuse_leftover_cash);
+        const { portfolio, summary } = generatePortfolio(stocks, totalCapital, topN, form.reuse_leftover_cash, form.stock_rollover ? Number(form.exit_rank || 0) : 0);
         setInvestmentResult(portfolio);
         setInvestSummary(summary);
       } else {
@@ -2447,6 +1756,7 @@ export default function ScannerBacktestPage() {
 
   const resetInvestModalState = () => {
     setInvestPortfolioSelection("__new__");
+    setInvestParentId("");
     setInvestPortfolioName("");
     setInvestSelectedBroker("paper_trade");
   };
@@ -2468,7 +1778,7 @@ export default function ScannerBacktestPage() {
     resetInvestModalState();
   };
 
-  const universeLabel = (v: string) => universes.find((u) => u.value === v)?.label ?? indexes.find((i) => i.value === v)?.label ?? v.replace(/_/g, " ").toUpperCase();
+  const universeLabel = (v: string) => universes.find((u) => u.value === v)?.label ?? indexes.find((i) => i.value === v)?.label ?? universeName(v);
   const scoreTopN = investmentResult.length || Number(form.entry_rank || 0);
   const eodSections = (
     <>
@@ -2479,30 +1789,24 @@ export default function ScannerBacktestPage() {
       ) : null}
 
       {investmentResult.length > 0 ? (
+        <>
         <div className="scanner-col-12">
           <EodInvestmentTable
             picks={investmentResult}
             totalCapital={Number(investSummary?.total_capital || 0)}
             topScore={scoreResult.reduce((m, r) => Math.max(m, r.score), 0)}
             universeLabel={universeLabel}
-            action={(
-              <button
-                type="button"
-                onClick={openInvestModal}
-                disabled={investLoading}
-                className="inline-flex h-9 items-center gap-2 rounded-lg bg-primary px-4 text-[13px] font-semibold text-white shadow-[0_8px_20px_-10px_rgb(var(--nx-primary-rgb)/0.9)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                <Rocket className="size-4" aria-hidden="true" />
-                {investLoading ? "Investing..." : "Invest Now"}
-              </button>
-            )}
           />
         </div>
+        <div className="scanner-col-12">
+          <EodSkippedStocks picks={investmentResult} stocks={scoreResult} topN={investmentResult.length} leftover={Number(investSummary?.remaining_capital || 0)} rollover={form.stock_rollover} />
+        </div>
+        </>
       ) : null}
 
       {scoreResult.length > 0 ? (
         <div className="scanner-col-12">
-          <EodScoreTable stocks={scoreResult} topN={scoreTopN} universeLabel={universeLabel} />
+          <EodScoreTable stocks={scoreResult} topN={scoreTopN} universeLabel={universeLabel} picked={new Set(investmentResult.filter((r) => r.qty > 0).map((r) => r.symbol))} />
         </div>
       ) : null}
     </>
@@ -2531,9 +1835,11 @@ export default function ScannerBacktestPage() {
     try {
       const portfolioSettings = {
         ...form,
+        ...scoredPrice,
         strategy_name: trimmedStrategyName,
         portfolio_name: portfolioName,
         portfolio_id: portfolioId,
+        parent_portfolio_id: investPortfolioSelection === "__new__" ? investParentId : "",
         starting_capital: Number(form.starting_capital || 0),
         rebalance_date: String(form.rebalance_date || 10),
         uncorrelated_asset_allocation: Number(form.uncorrelated_asset_allocation || 0),
@@ -2545,8 +1851,14 @@ export default function ScannerBacktestPage() {
         broker_type: selectedBroker.brokerType,
         broker_name: selectedBroker.label,
       };
-      const payload = { portfolio_settings: portfolioSettings, invest_stock_data: investmentResult };
-      const response = await fetch(`${SIGMA_API_BASE}/save_portfolio`, {
+      const payload = {
+        portfolio_settings: portfolioSettings,
+        // a pick that could not be bought goes along with its reason, and is saved as "skipped"
+        invest_stock_data: investmentResult.map((row) => (
+          row.qty > 0 ? row : { ...row, skip_reason: skipReasonText(row.last_price, row.Investment, Number(investSummary?.remaining_capital || 0), form.stock_rollover) }
+        )),
+      };
+      const response = await authFetch(`${SIGMA_API_BASE}/save_portfolio`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -2565,20 +1877,31 @@ export default function ScannerBacktestPage() {
     }
   };
 
+  // the Score tab always shows the current configuration: score again if it changed
+  const openScoreTab = () => {
+    setResultTab("score");
+    if (!scoreLoading && (!scoreResult.length || scoredKey !== JSON.stringify(buildScorePayload(form)))) void getScore();
+  };
+
   const runBacktest = async () => {
+    setResultTab("backtest");
     if (formulaIssue) { showErrorNotice(`Scoring formula: ${formulaIssue}`); return; }
+    if (priceIssue) { showErrorNotice(priceIssue); return; }
     setBacktestLoading(true);
     setNotice(null);
     try {
-      const response = await fetch(`${SIGMA_API_BASE}/run_backtest`, {
+      // signed in: each run uses 1 of today's credits; 429 = today's credits are used up
+      const response = await authFetch(`${SIGMA_API_BASE}/run_backtest`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(buildBacktestPayload(form)),
       });
       const json = await response.json().catch(() => ({}));
       if (!response.ok) {
+        void refreshScannerAccess();
         throw new Error(json?.detail || "Unable to fetch backtest.");
       }
+      applyCreditsFromRun(json?.credits);
       setBacktestResult(json);
       setRunForm(form);
       showSuccessNotice("Backtest fetched successfully.");
@@ -2600,15 +1923,13 @@ export default function ScannerBacktestPage() {
     const label = (list: { value: string; label: string }[], v: string) => list.find((o) => o.value === v)?.label ?? v;
     const indexLabel = (v: string) => indexes.find((o) => o.value === v)?.label ?? v.replace(/_/g, " ").toUpperCase();
     const rupee = (v: string | number) => `₹${Number(v || 0).toLocaleString("en-IN")}`;
-    // 0 / empty = no limit (the backend ignores a zero price bound)
-    const hasMin = Number(f.stock_price_min || 0) > 0;
-    const hasMax = Number(f.stock_price_max || 0) > 0;
     const settings: Array<[string, string]> = [
       ["Strategy name", f.strategy_name || "-"],
       ["Backtest period", `${f.start_date} to ${f.end_date}`],
       ["Starting capital", rupee(f.starting_capital)],
       ["Stock universe", f.indexes.map((v) => universes.find((u) => u.value === v)?.label ?? v).join(", ") || "-"],
-      ["Stock price filter", hasMin || hasMax ? `${hasMin ? rupee(f.stock_price_min) : "no minimum"} to ${hasMax ? rupee(f.stock_price_max) : "no maximum"}` : "None (all prices)"],
+      ["Stock price filter", priceFilterText(f)],
+      ["Stock rollover", f.stock_rollover ? "On: a stock too expensive for its share is replaced by the next ranked one" : "Off"],
       ["Stocks to hold (entry rank)", `Top ${f.entry_rank}`],
       ["Exit rank", `Sell when rank drops below ${f.exit_rank}`],
       ["Position sizing", label(POSITION_SIZINGS, f.position_sizing)],
@@ -2617,16 +1938,16 @@ export default function ScannerBacktestPage() {
           ? `on day ${f.rebalance_date} of the month`
           : `rebalance day ${f.rebalance_date}`
       } · if that day is a holiday: ${label(ALTERNATIVE_REBALANCE_DAYS, f.alternative_rebalance_day)}`],
-      ["Scoring formula", f.formula],
-      ["Score model", label(SCORE_MODELS, f.score_model)],
+      ["Scoring formula", toDisplayFormula(f.formula)],
       ["Market regime filter", f.regime_filter_status
-        ? `On · ${label(REGIME_FILTERS, f.regime_filter)} on ${indexLabel(f.regime_filter_indexes)} · weak market: ${label(REGIME_FILTER_ACTIONS, f.regime_filter_action)}`
+        ? `On · ${regimeLabel(f)} on ${indexLabel(f.regime_filter_indexes)} · weak market: ${label(REGIME_FILTER_ACTIONS, f.regime_filter_action)}`
         : "Off"],
-      ["Hedge asset on regime exit", f.uncorrelated_asset_status
-        ? `On · ${label(UNCORRELATED_ASSETS, f.uncorrelated_asset_type)} · ${f.uncorrelated_asset_allocation}% of the exit money`
+      ["Hedge asset on regime exit", f.regime_filter_status && f.uncorrelated_asset_status
+        ? `On · ${label(UNCORRELATED_ASSETS, f.uncorrelated_asset_type)} · ${f.uncorrelated_asset_allocation}% of the exit money${f.gold_at_start ? " · bought on day 1 if the market starts weak" : " · bought on the first rebalance date if the market starts weak"}`
         : "Off"],
-      ["Stop loss", f.stoploss_status ? `On · ${f.stoploss_percent}% below buy price · replace: ${label(STOPLOSS_REBALANCE_TIMINGS, f.stoploss_rebalance_timing)}` : "Off"],
+      ["Stop loss", SHOW_STOPLOSS && f.stoploss_status ? `On · ${f.stoploss_percent}% below buy price · replace: ${label(STOPLOSS_REBALANCE_TIMINGS, f.stoploss_rebalance_timing)}` : "Off"],
       ["Reuse leftover cash", f.reuse_leftover_cash ? "Yes" : "No"],
+      ["Brokerage and taxes", SHOW_CHARGES && f.charges_status ? `Included · brokerage ₹${f.brokerage_per_order || 0} per order · slippage ${f.slippage_percent || 0}% · plus STT, stamp duty, exchange, SEBI, GST and DP charges (Zerodha Kite delivery rates)` : "Not included"],
       ["Benchmark index", benchmarkLabel],
     ];
     const workbookXml = buildBacktestWorkbook({
@@ -2707,32 +2028,49 @@ export default function ScannerBacktestPage() {
                 </FormSection>
 
                 <FormSection icon={Layers} title="Stock Universe" hint="Which stocks are eligible">
-                  <div className="sbt-multi sm:col-span-2">
+                  <div className="sbt-multi">
                     <MultiSelectField label="Universe" options={universes} value={form.indexes} onChange={(value) => setField("indexes", value)} />
                   </div>
-                  <FormField label="Min Price" required prefix="₹">
-                    <input className={`${SBT_INPUT} pl-8`} inputMode="decimal" value={form.stock_price_min} onChange={(event) => setField("stock_price_min", event.target.value)} />
+                  {/* wrapped: the select's own class spans 6 of a 12 column grid, which would fill this whole row */}
+                  <div>
+                    <SectorSelect label="Sector" options={sectors} value={form.sectors} placeholder="All sectors" onChange={(value) => setField("sectors", value)} />
+                  </div>
+                  <div className="flex items-center justify-between gap-3 rounded-lg border border-dashed border-border px-3 py-2.5 sm:col-span-2">
+                    <div>
+                      <p className="inline-flex items-center gap-1.5 text-sm font-medium text-heading">Price Filter<InfoTip label="Price Filter" /></p>
+                      <p className="text-xs text-muted">Only buy stocks in this price range. A stock you hold is sold only by Exit Rank.</p>
+                    </div>
+                    <ToggleSwitch checked={form.price_filter_status} onChange={(v) => setField("price_filter_status", v)} label="Price filter" />
+                  </div>
+                  <FormField label="Min Price" required={form.price_filter_status} prefix="₹">
+                    <input className={`${SBT_INPUT} pl-8`} inputMode="decimal" value={form.stock_price_min} onChange={(event) => setField("stock_price_min", event.target.value)} disabled={!form.price_filter_status} />
                   </FormField>
-                  <FormField label="Max Price" required prefix="₹">
-                    <input className={`${SBT_INPUT} pl-8`} inputMode="decimal" value={form.stock_price_max} onChange={(event) => setField("stock_price_max", event.target.value)} />
+                  <FormField label="Max Price" required={form.price_filter_status} prefix="₹">
+                    <input className={`${SBT_INPUT} pl-8`} inputMode="decimal" value={form.stock_price_max} onChange={(event) => setField("stock_price_max", event.target.value)} disabled={!form.price_filter_status} />
                   </FormField>
-                  <FormField label="Benchmark Index" className="sm:col-span-2">
-                    <Select {...SBT_SELECT_PROPS} options={indexes} value={form.benchmark_index} onChange={(value) => setField("benchmark_index", value)} placeholder="Select benchmark" />
-                  </FormField>
+                  {form.price_filter_status ? (
+                    <p className={`text-xs sm:col-span-2 ${priceIssue ? "font-medium text-red-600 dark:text-red-400" : "text-muted"}`}>
+                      {priceIssue || `Stocks priced ${priceFilterText(form)}. 0 means no limit on that side.`}
+                    </p>
+                  ) : null}
                 </FormSection>
 
-                <FormSection icon={ListOrdered} title="Portfolio Rules" hint="Ranking, sizing and score model">
+                <FormSection icon={ListOrdered} title="Portfolio Rules" hint="Ranking and sizing">
                   <FormField label="No. of Stocks in Portfolio" required>
                     <input className={SBT_INPUT} inputMode="numeric" value={form.entry_rank} onChange={(event) => setField("entry_rank", event.target.value)} />
                   </FormField>
                   <FormField label="Exit Rank" required>
                     <input className={SBT_INPUT} inputMode="numeric" value={form.exit_rank} onChange={(event) => setField("exit_rank", event.target.value)} />
                   </FormField>
+                  <div className="flex items-center justify-between gap-3 rounded-lg border border-dashed border-border px-3 py-2.5 sm:self-end">
+                    <div>
+                      <p className="inline-flex items-center gap-1.5 text-sm font-medium text-heading">Stock Rollover<InfoTip label="Stock Rollover" /></p>
+                      <p className="text-xs text-muted">If a stock costs more than its share of capital, buy the next ranked stock instead (up to Exit Rank).</p>
+                    </div>
+                    <ToggleSwitch checked={form.stock_rollover} onChange={(v) => setField("stock_rollover", v)} label="Stock rollover" />
+                  </div>
                   <FormField label="Position Sizing" required>
                     <Select {...SBT_SELECT_PROPS} options={POSITION_SIZINGS} value={form.position_sizing} onChange={(value) => setField("position_sizing", value)} />
-                  </FormField>
-                  <FormField label="EOD Score Model">
-                    <Select {...SBT_SELECT_PROPS} options={SCORE_MODELS} value={form.score_model} onChange={(value) => setField("score_model", value)} />
                   </FormField>
                 </FormSection>
 
@@ -2748,6 +2086,7 @@ export default function ScannerBacktestPage() {
                   </FormField>
                 </FormSection>
 
+                {SHOW_STOPLOSS ? (
                 <FormSection
                   icon={ShieldAlert}
                   title="Stop Loss"
@@ -2762,12 +2101,13 @@ export default function ScannerBacktestPage() {
                   </FormField>
                   <div className="flex items-center justify-between gap-3 rounded-lg border border-dashed border-border px-3 py-2.5 sm:col-span-2">
                     <div>
-                      <p className="text-sm font-medium text-heading">Reuse Cash</p>
+                      <p className="inline-flex items-center gap-1.5 text-sm font-medium text-heading">Reuse Cash<InfoTip label="Reuse Cash" /></p>
                       <p className="text-xs text-muted">Re-invest cash left over after exits</p>
                     </div>
                     <ToggleSwitch checked={form.reuse_leftover_cash} onChange={(v) => setField("reuse_leftover_cash", v)} label="Reuse cash" />
                   </div>
                 </FormSection>
+                ) : null}
 
                 <FormSection
                   icon={Activity}
@@ -2775,30 +2115,88 @@ export default function ScannerBacktestPage() {
                   hint="Step aside when the market turns"
                   toggle={{ checked: form.regime_filter_status, onChange: (v) => setField("regime_filter_status", v), label: "Regime filter" }}
                 >
-                  <FormField label="Regime Filter" required>
-                    <Select {...SBT_SELECT_PROPS} options={REGIME_FILTERS} value={form.regime_filter} onChange={(value) => setField("regime_filter", value)} disabled={!form.regime_filter_status} />
+                  <FormField label="Indicator" required>
+                    <Select
+                      {...SBT_SELECT_PROPS}
+                      options={REGIME_INDICATORS}
+                      value={form.regime_indicator}
+                      onChange={(value) => { setField("regime_indicator", value); setField("regime_params", regimeDefaults(value, form.regime_timeframe)); }}
+                      disabled={!form.regime_filter_status}
+                    />
                   </FormField>
-                  <FormField label="Filter Action" required>
-                    <Select {...SBT_SELECT_PROPS} options={REGIME_FILTER_ACTIONS} value={form.regime_filter_action} onChange={(value) => setField("regime_filter_action", value)} disabled={!form.regime_filter_status} />
+                  <FormField label="Timeframe" required>
+                    <Select
+                      {...SBT_SELECT_PROPS}
+                      options={REGIME_TIMEFRAMES}
+                      value={form.regime_timeframe}
+                      onChange={(value) => { setField("regime_timeframe", value); setField("regime_params", regimeDefaults(form.regime_indicator, value)); }}
+                      disabled={!form.regime_filter_status}
+                    />
                   </FormField>
-                  <FormField label="Regime Index" required className="sm:col-span-2">
-                    <Select {...SBT_SELECT_PROPS} options={indexes} value={form.regime_filter_indexes} onChange={(value) => setField("regime_filter_indexes", value)} disabled={!form.regime_filter_status} />
-                  </FormField>
+                  {regimeIndicator(form.regime_indicator).fields.map((field) => (
+                    <FormField key={field.key} label={field.label} required>
+                      <input
+                        className={SBT_INPUT}
+                        inputMode="decimal"
+                        placeholder={field.value}
+                        value={form.regime_params[field.key] ?? ""}
+                        onChange={(event) => setField("regime_params", { ...form.regime_params, [field.key]: event.target.value })}
+                        disabled={!form.regime_filter_status}
+                      />
+                    </FormField>
+                  ))}
+                  <div className="grid gap-3 sm:col-span-2 sm:grid-cols-2">
+                    <FormField label="Filter Action" required>
+                      <Select {...SBT_SELECT_PROPS} options={REGIME_FILTER_ACTIONS} value={form.regime_filter_action} onChange={(value) => setField("regime_filter_action", value)} disabled={!form.regime_filter_status} />
+                    </FormField>
+                    <FormField label="Regime Index" required>
+                      <Select {...SBT_SELECT_PROPS} options={indexes} value={form.regime_filter_indexes} onChange={(value) => setField("regime_filter_indexes", value)} disabled={!form.regime_filter_status} />
+                    </FormField>
+                  </div>
                 </FormSection>
 
                 <FormSection
                   icon={Coins}
                   title="Uncorrelated Asset"
                   hint="Park part of the capital outside equities"
-                  toggle={{ checked: form.uncorrelated_asset_status, onChange: (v) => setField("uncorrelated_asset_status", v), label: "Uncorrelated asset" }}
+                  // the asset is what the market filter moves money into, so it needs the regime filter on
+                  toggle={{ checked: hedgeOn, onChange: (v) => setField("uncorrelated_asset_status", v), label: "Uncorrelated asset", disabled: !form.regime_filter_status }}
                 >
                   <FormField label="Asset Type" required>
-                    <Select {...SBT_SELECT_PROPS} options={UNCORRELATED_ASSETS} value={form.uncorrelated_asset_type} onChange={(value) => setField("uncorrelated_asset_type", value)} disabled={!form.uncorrelated_asset_status} />
+                    <Select {...SBT_SELECT_PROPS} options={UNCORRELATED_ASSETS} value={form.uncorrelated_asset_type} onChange={(value) => setField("uncorrelated_asset_type", value)} disabled={!hedgeOn} />
                   </FormField>
                   <FormField label="Allocation" required suffix="%">
-                    <input className={`${SBT_INPUT} pr-8`} inputMode="decimal" value={form.uncorrelated_asset_allocation} onChange={(event) => setField("uncorrelated_asset_allocation", event.target.value)} disabled={!form.uncorrelated_asset_status} />
+                    <input className={`${SBT_INPUT} pr-8`} inputMode="decimal" value={form.uncorrelated_asset_allocation} onChange={(event) => setField("uncorrelated_asset_allocation", event.target.value)} disabled={!hedgeOn} />
                   </FormField>
+                  <div className={`flex items-center justify-between gap-3 rounded-lg border border-dashed border-border px-3 py-2.5 sm:col-span-2 ${hedgeOn ? "" : "pointer-events-none opacity-50"}`}>
+                    <div>
+                      <p className="inline-flex items-center gap-1.5 text-sm font-medium text-heading">Buy on the first day if the market starts weak<InfoTip label="Buy on the first day if the market starts weak" /></p>
+                      <p className="text-xs text-muted">
+                        Only when the backtest begins in a weak market and nothing is held yet. On: buy on day 1.
+                        Off: wait for the first rebalance date and buy then, if the market is still weak.
+                        Once stocks are held, rebalancing works as usual.
+                      </p>
+                    </div>
+                    <ToggleSwitch checked={form.gold_at_start} onChange={(v) => setField("gold_at_start", v)} label="Buy on the first day if the market starts weak" />
+                  </div>
                 </FormSection>
+
+                {SHOW_CHARGES ? (
+                <FormSection
+                  icon={Coins}
+                  title="Brokerage & Taxes"
+                  hint="Take trading costs out of every buy and sell"
+                  toggle={{ checked: form.charges_status, onChange: (v) => setField("charges_status", v), label: "Brokerage and taxes" }}
+                >
+                  <FormField label="Brokerage per order" prefix="₹">
+                    <input className={`${SBT_INPUT} pl-8`} inputMode="decimal" value={form.brokerage_per_order} onChange={(event) => setField("brokerage_per_order", event.target.value)} disabled={!form.charges_status} />
+                  </FormField>
+                  <FormField label="Slippage" suffix="%">
+                    <input className={`${SBT_INPUT} pr-8`} inputMode="decimal" value={form.slippage_percent} onChange={(event) => setField("slippage_percent", event.target.value)} disabled={!form.charges_status} />
+                  </FormField>
+                  <p className="text-xs text-muted sm:col-span-2">Charged like Zerodha Kite delivery (brokerage there is ₹0). STT, stamp duty, exchange and SEBI fees, GST and DP charges are added automatically. Capital gains tax is not included.</p>
+                </FormSection>
+                ) : null}
 
                 <FormSection icon={Sigma} title="Scoring Formula" hint="How each stock is ranked on every rebalance" className="lg:col-span-2">
                   <div className="sm:col-span-2">
@@ -2818,17 +2216,54 @@ export default function ScannerBacktestPage() {
                   <p className="text-xs text-muted">Fields marked <span className="font-semibold text-red-500">*</span> are required.</p>
                 )}
                 <div className="flex flex-wrap items-center gap-2">
-                  <button type="button" onClick={resetForm} className="inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-card px-4 text-sm font-medium text-body transition hover:border-primary hover:text-primary">
-                    <RotateCcw className="size-4" aria-hidden="true" /> Reset
-                  </button>
-                  <button type="button" onClick={getScore} disabled={scoreLoading || Boolean(formulaIssue)} title={formulaIssue || undefined} className="inline-flex h-10 items-center gap-2 rounded-lg border border-primary bg-primary/10 px-4 text-sm font-semibold text-primary transition hover:bg-primary/15 disabled:cursor-not-allowed disabled:opacity-60">
-                    {scoreLoading ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Calculator className="size-4" aria-hidden="true" />}
-                    {scoreLoading ? "Scoring…" : "Score"}
-                  </button>
-                  <button type="button" onClick={runBacktest} disabled={backtestLoading || Boolean(formulaIssue)} title={formulaIssue || undefined} className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-5 text-sm font-semibold text-white shadow-[0_10px_24px_-12px_rgb(var(--nx-primary-rgb)/0.9)] transition hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-60">
-                    {backtestLoading ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Play className="size-4" aria-hidden="true" />}
-                    {backtestLoading ? "Running…" : "Run Backtest"}
-                  </button>
+                  {resultTab === "score" ? (
+                    // investors only research here — placing broker orders stays with the admin / sub-admin
+                    isInvestor ? null : (
+                      <button
+                        type="button"
+                        onClick={openInvestModal}
+                        disabled={investLoading || scoreLoading || !investmentResult.length}
+                        title={investmentResult.length ? undefined : "Get a score first"}
+                        className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-6 text-sm font-semibold text-white shadow-[0_10px_24px_-12px_rgb(var(--nx-primary-rgb)/0.9)] transition hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        <Rocket className="size-4" aria-hidden="true" />
+                        {investLoading ? "Investing..." : "Invest Now"}
+                      </button>
+                    )
+                  ) : (
+                    <>
+                      {scannerAccess ? (
+                        <span
+                          className={`inline-flex h-10 items-center gap-1.5 rounded-lg border px-3 text-[12.5px] font-semibold ${
+                            scannerAccess.unlimited
+                              ? "border-border text-muted"
+                              : outOfCredits
+                                ? "border-red-500/40 bg-red-500/[0.06] text-red-600 dark:text-red-400"
+                                : "border-primary/30 bg-primary/[0.06] text-primary"
+                          }`}
+                          title={scannerAccess.unlimited ? "Admin: backtests are not limited" : (scannerAccess.credit_mode === "one_time" ? "1 credit per backtest · one-time credits, no daily reset" : `1 credit per backtest · resets at ${formatResetTime(scannerAccess.resets_at ?? undefined)}`)}
+                        >
+                          <Coins className="size-4" aria-hidden="true" />
+                          {scannerAccess.unlimited
+                            ? "Unlimited backtests"
+                            : outOfCredits
+                              ? (scannerAccess.credit_mode === "one_time" ? "No credits left · contact your admin" : `No credits left today · resets ${formatResetTime(scannerAccess.resets_at ?? undefined)}`)
+                              : `${creditsLeft}/${scannerAccess.daily_limit} backtests left${scannerAccess.credit_mode === "one_time" ? "" : " today"}`}
+                        </span>
+                      ) : null}
+                      <button type="button" onClick={resetForm} className="inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-card px-4 text-sm font-medium text-body transition hover:border-primary hover:text-primary">
+                        <RotateCcw className="size-4" aria-hidden="true" /> Reset
+                      </button>
+                      <button type="button" onClick={getScore} disabled={scoreLoading || Boolean(formulaIssue || priceIssue)} title={formulaIssue || priceIssue || undefined} className="inline-flex h-10 items-center gap-2 rounded-lg border border-primary bg-primary/10 px-4 text-sm font-semibold text-primary transition hover:bg-primary/15 disabled:cursor-not-allowed disabled:opacity-60">
+                        {scoreLoading ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Calculator className="size-4" aria-hidden="true" />}
+                        {scoreLoading ? "Scoring…" : "Score"}
+                      </button>
+                      <button type="button" onClick={runBacktest} disabled={backtestLoading || Boolean(formulaIssue || priceIssue) || outOfCredits} title={formulaIssue || priceIssue || (outOfCredits ? (scannerAccess?.credit_mode === "one_time" ? "Your backtest credits are used up." : "Today's backtest credits are used up — they reset at 12:00 AM IST.") : undefined)} className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-5 text-sm font-semibold text-white shadow-[0_10px_24px_-12px_rgb(var(--nx-primary-rgb)/0.9)] transition hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-60">
+                        {backtestLoading ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Play className="size-4" aria-hidden="true" />}
+                        {backtestLoading ? "Running…" : "Run Backtest"}
+                      </button>
+                    </>
+                  )}
                 </div>
                 </div>
               </footer>,
@@ -2837,9 +2272,45 @@ export default function ScannerBacktestPage() {
             </section>
           </div>
 
-          {backtestResult ? (
+          <div className="scanner-col-12">
+            <div role="tablist" aria-label="Results" className="flex flex-wrap items-center gap-1 border-b border-border">
+              <button type="button" role="tab" aria-selected={resultTab === "backtest"} className={resultTabClass(resultTab === "backtest")} onClick={() => setResultTab("backtest")}>
+                <BarChart3 className="size-4" aria-hidden="true" /> Backtest Result
+              </button>
+              <button type="button" role="tab" aria-selected={resultTab === "score"} className={resultTabClass(resultTab === "score")} onClick={openScoreTab}>
+                <Calculator className="size-4" aria-hidden="true" /> Score
+              </button>
+            </div>
+          </div>
+
+          {resultTab === "backtest" && !backtestResult ? (
+            <div className="scanner-col-12">
+              <ResultPlaceholder
+                busy={backtestLoading}
+                title={backtestLoading ? "Running backtest…" : "No backtest result yet"}
+                hint={backtestLoading ? "This can take a little while." : "Set up your strategy above and click Run Backtest."}
+              />
+            </div>
+          ) : null}
+
+          {resultTab === "backtest" && backtestResult ? (
             <>
               <div className="scanner-col-12">
+                {Number((backtestResult.metrics as Record<string, unknown> | undefined)?.total_charges) > 0 ? (
+                  <div className="rounded-lg border border-border bg-card px-4 py-2.5 text-sm text-body">
+                    <p>
+                      Brokerage, taxes and slippage paid:{" "}
+                      <b className="tabular-nums text-heading">{rupees((backtestResult.metrics as Record<string, unknown>).total_charges)}</b>
+                      {" "}— already taken out of the results below.
+                    </p>
+                    <p className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+                      {CHARGE_PARTS.map(([key, name]) => {
+                        const amount = ((backtestResult.metrics as Record<string, unknown>).charges_breakdown as Record<string, number> | undefined)?.[key];
+                        return amount ? <span key={key}>{name} <b className="tabular-nums text-body">{rupees(amount)}</b></span> : null;
+                      })}
+                    </p>
+                  </div>
+                ) : null}
                 <BacktestResultsOverview
                   metrics={(backtestResult.metrics ?? {}) as Record<string, unknown>}
                   strategyName={form.strategy_name}
@@ -2856,78 +2327,15 @@ export default function ScannerBacktestPage() {
                 <MonthlyBreakup realized={monthlyRoi} mtm={monthlyMtmRoi} />
               </div>
 
-              <div className="scanner-col-12">
-                <div className={SCANNER_CARD_CLS}>
-                  <ScannerSectionHead
-                    icon={<LineChart className="size-[18px]" aria-hidden="true" />}
-                    title={`NAV Chart · Strategy vs ${benchmarkLabel}`}
-                    caption={`Both rebased to 1,000 on day one, so the two lines compare performance directly · ${CHART_PERIOD_CAPTION[chartPeriod]}`}
-                    right={
-                      <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-                        {navSummary ? (
-                          <div className="flex items-center gap-4 text-[12px]">
-                            <span className="inline-flex items-center gap-1.5 text-muted">
-                              <span className="size-2 rounded-full" style={{ background: CHART_GREEN }} /> Strategy
-                              <b className={`font-heading text-[15px] tabular-nums ${navSummary.strategy >= 0 ? "text-green-600 dark:text-green-400" : "text-red-500 dark:text-red-400"}`}>
-                                {navSummary.strategy > 0 ? "+" : ""}{formatPercent(navSummary.strategy)}%
-                              </b>
-                            </span>
-                            <span className="inline-flex items-center gap-1.5 text-muted">
-                              <span className="size-2 rounded-full" style={{ background: CHART_BENCHMARK }} /> {benchmarkLabel}
-                              <b className={`font-heading text-[15px] tabular-nums ${navSummary.index >= 0 ? "text-green-600 dark:text-green-400" : "text-red-500 dark:text-red-400"}`}>
-                                {navSummary.index > 0 ? "+" : ""}{formatPercent(navSummary.index)}%
-                              </b>
-                            </span>
-                            <span className="inline-flex items-center gap-1.5 border-l border-border pl-4 text-muted">
-                              Outperformance
-                              <b className={`font-heading text-[15px] tabular-nums ${navSummary.strategy - navSummary.index >= 0 ? "text-green-600 dark:text-green-400" : "text-red-500 dark:text-red-400"}`}>
-                                {navSummary.strategy - navSummary.index > 0 ? "+" : ""}{formatPercent(navSummary.strategy - navSummary.index)} pts
-                              </b>
-                            </span>
-                          </div>
-                        ) : null}
-                        <SegmentedToggle
-                          value={chartPeriod}
-                          onChange={(v) => setChartPeriod(v as ChartPeriod)}
-                          options={CHART_PERIOD_OPTIONS}
-                        />
-                      </div>
-                    }
-                  />
-                  {/* key: a fresh chart for every run, view and theme. Apex's in-place updateOptions keeps the
-                      previous tooltip closure; scannerChartLook also drops undefined keys that made it throw. */}
-                  <Chart key={`nav-${resultId(backtestResult)}-${chartPeriod}-${theme}`} options={equityOptions} series={equityChart.series} type="area" height={320} />
-                </div>
-              </div>
-
-              <div className="scanner-col-12">
-                <div className={SCANNER_CARD_CLS}>
-                  <ScannerSectionHead
-                    icon={<TrendingDown className="size-[18px]" aria-hidden="true" />}
-                    title="Drawdown"
-                    caption={`Distance from the running peak · ${CHART_PERIOD_CAPTION[chartPeriod]}`}
-                    right={
-                      <div className="flex flex-wrap items-center gap-3">
-                        <SegmentedToggle
-                          value={chartPeriod}
-                          onChange={(v) => setChartPeriod(v as ChartPeriod)}
-                          options={CHART_PERIOD_OPTIONS}
-                        />
-                        <span className="font-heading text-[18px] font-bold tabular-nums text-red-500 dark:text-red-400">
-                          -{formatPercent(Math.abs(Number(maxChartDrawdown?.drawdown_pct ?? 0)))}%
-                        </span>
-                      </div>
-                    }
-                  />
-                  {drawdownChart.series.length ? (
-                    <Chart key={`dd-${resultId(backtestResult)}-${chartPeriod}-${theme}`} options={drawdownOptions} series={drawdownChart.series} type="area" height={260} />
-                  ) : (
-                    <p className="py-10 text-center text-[13px] text-muted">No {chartPeriod} drawdown data available.</p>
-                  )}
-                </div>
-              </div>
-
-              {eodSections}
+              <NavDrawdownCharts
+                key={resultId(backtestResult)}
+                chartKey={String(resultId(backtestResult))}
+                dailyEquity={dailyEquity}
+                startingCapital={Number(form.starting_capital || 0)}
+                benchmarkLabel={benchmarkLabel}
+                benchmark={{ value: benchmarkValue, options: indexes, onChange: changeBenchmark, loading: benchmarkLoading }}
+                className="scanner-col-12"
+              />
 
               <div className="scanner-col-12">
                 <DailyReportTable rows={dailyPerformanceRows} benchmark={benchmarkLabel} />
@@ -2936,7 +2344,19 @@ export default function ScannerBacktestPage() {
             </>
           ) : null}
 
-          {!backtestResult ? eodSections : null}
+          {resultTab === "score" ? (
+            scoreResult.length && !scoreLoading ? (
+              eodSections
+            ) : (
+              <div className="scanner-col-12">
+                <ResultPlaceholder
+                  busy={scoreLoading}
+                  title={scoreLoading ? "Scoring stocks…" : "No score yet"}
+                  hint={scoreLoading ? "Ranking stocks with your current configuration." : formulaIssue || priceIssue || "Click Score to rank stocks with your current configuration."}
+                />
+              </div>
+            )
+          ) : null}
         </div>
       </div>
 
@@ -2949,35 +2369,26 @@ export default function ScannerBacktestPage() {
         </div>
         <div className="bg-card px-5 py-5">
           <div className="mb-4">
-            <label className="mb-1.5 block text-[13px] font-semibold text-heading">Portfolio</label>
-            <Select
-              {...SBT_SELECT_PROPS}
-              options={investPortfolioOptions}
-              value={investPortfolioSelection}
-              onChange={(value) => setInvestPortfolioSelection(value)}
-              disabled={investPortfolioLoading}
-              placeholder="Select portfolio"
+            <span className="mb-1.5 flex items-center gap-1.5 text-[13px] font-semibold text-heading">Portfolio<span className="text-red-500">*</span><InfoTip label="Portfolio" /></span>
+            <PortfolioTreePicker
+              portfolios={investPortfolioOptions.filter((o) => o.value !== NEW_PORTFOLIO)}
+              selected={investPortfolioSelection}
+              newParentId={investParentId}
+              newName={investPortfolioName}
+              onSelect={setInvestPortfolioSelection}
+              onCreateUnder={(parentId) => {
+                if (investPortfolioSelection !== NEW_PORTFOLIO) setInvestPortfolioName("");
+                setInvestParentId(parentId);
+                setInvestPortfolioSelection(NEW_PORTFOLIO);
+              }}
+              onNameChange={setInvestPortfolioName}
+              disabled={investLoading}
             />
             {investPortfolioLoading ? <p className="mt-1.5 text-xs text-body">Loading portfolios...</p> : null}
           </div>
 
-          {investPortfolioSelection === "__new__" ? (
-            <div className="mb-4">
-              <label className="mb-1.5 block text-[13px] font-semibold text-heading">Portfolio Name</label>
-              <input
-                type="text"
-                className={SBT_INPUT}
-                placeholder="Enter portfolio name"
-                value={investPortfolioName}
-                onChange={(event) => setInvestPortfolioName(event.target.value)}
-                disabled={investLoading}
-                autoFocus
-              />
-            </div>
-          ) : null}
-
           <div className="mb-4">
-            <label className="mb-1.5 block text-[13px] font-semibold text-heading">Strategy Name</label>
+            <label className="mb-1.5 flex items-center gap-1.5 text-[13px] font-semibold text-heading">Strategy Name<span className="text-red-500">*</span><InfoTip label="Strategy Name" /></label>
             <input
               type="text"
               className={SBT_INPUT}
@@ -2991,7 +2402,7 @@ export default function ScannerBacktestPage() {
           </div>
 
           <div className="mb-1">
-            <label className="mb-1.5 block text-[13px] font-semibold text-heading">Broker</label>
+            <label className="mb-1.5 flex items-center gap-1.5 text-[13px] font-semibold text-heading">Broker<span className="text-red-500">*</span><InfoTip label="Broker" /></label>
             <Select
               {...SBT_SELECT_PROPS}
               options={investBrokerOptions}

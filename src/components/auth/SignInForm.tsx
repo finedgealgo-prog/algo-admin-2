@@ -1,4 +1,5 @@
 import type React from "react";
+import { resolveLandingPath } from "../../utils/appMenus";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { useAuth } from "../../context/AuthContext";
@@ -28,7 +29,9 @@ export default function SignInForm() {
     setIsSubmitting(true);
     try {
       const loggedInUser = await login(mobile, password);
-      navigate(loggedInUser?.is_admin ? "/admin/dashboard" : "/dashboard");
+      // the landing page set for this login's menu (Admin → Menu Management); the old defaults if none
+      const landing = await resolveLandingPath().catch(() => "");
+      navigate(landing || (loggedInUser?.is_admin ? "/admin/dashboard" : "/dashboard"));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Login failed");
     } finally {

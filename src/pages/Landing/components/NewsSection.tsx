@@ -1,9 +1,9 @@
 import { Reveal, ScrollFill } from "./Common";
 
 const POSTS = [
-  { day: "12", month: "Nov", tag: "Strategy", title: "5 Planning Mistakes That Slow Down Growth", art: "art-n1" },
-  { day: "04", month: "Nov", tag: "Technology", title: "How Automation Cuts Operating Costs by 30%", art: "art-n2" },
-  { day: "28", month: "Oct", tag: "Finance", title: "A Simple Framework for Smarter Budgets", art: "art-n3" },
+  { tag: "Momentum Investing", title: "Momentum investing: following strength", text: "Instead of guessing the bottom, you rank stocks by how strongly they have been moving, hold the leaders and replace the ones that fall behind.", art: "art-n1" },
+  { tag: "Backtesting", title: "Is your backtest telling the truth?", text: "A smooth curve can hide a thin story. Count the trades, add the charges and remove the best month. Does the idea still stand?", art: "art-n2" },
+  { tag: "Crypto", title: "Crypto never sleeps. You should.", text: "Prices can swing sharply at 3 a.m. Decide your stop loss and position size before the strategy goes live, not during the swing.", art: "art-n3" },
 ];
 
 export default function NewsSection() {
@@ -12,28 +12,20 @@ export default function NewsSection() {
       <div className="container">
         <div className="section-head center">
           <Reveal as="span" className="eyebrow">
-            Latest News
+            Learn
           </Reveal>
-          <ScrollFill text="Insights From Our Experts" />
+          <ScrollFill text="Learn The Basics" />
         </div>
         <div className="grid-3">
           {POSTS.map((post, i) => (
             <Reveal key={post.title} as="article" delay={150 + i * 150} className="news-card">
               <div className="news-img">
                 <div className={`art ${post.art}`} />
-                <span className="date">
-                  <strong>{post.day}</strong>
-                  {post.month}
-                </span>
               </div>
               <div className="news-body">
                 <span className="tag">{post.tag}</span>
-                <h3>
-                  <a href="#">{post.title}</a>
-                </h3>
-                <a href="#" className="link-arrow">
-                  Read More <span>→</span>
-                </a>
+                <h3>{post.title}</h3>
+                <p>{post.text}</p>
               </div>
             </Reveal>
           ))}

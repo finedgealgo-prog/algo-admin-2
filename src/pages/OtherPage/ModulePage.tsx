@@ -2,11 +2,14 @@ import { Link, useLocation } from "react-router";
 import { ArrowRight, Boxes } from "lucide-react";
 import PageMeta from "../../components/common/PageMeta";
 import { findNavLabel } from "../../layout/navItems";
+import { useAppMenus } from "../../utils/appMenus";
 
 /** Stand-in for menu pages that haven't been moved over from algo-admin yet. */
 export default function ModulePage() {
   const { pathname } = useLocation();
-  const [section, label] = findNavLabel(pathname) ?? ["Dashboard", "Overview"];
+  // the name this login's own menu gives the page (each login can name its menus differently)
+  const menus = useAppMenus();
+  const [section, label] = menus.labelFor(pathname) ?? findNavLabel(pathname) ?? ["Dashboard", "Overview"];
 
   return (
     <>

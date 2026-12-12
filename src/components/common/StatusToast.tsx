@@ -131,7 +131,7 @@ export default function StatusToast({ toast, onClose }: StatusToastProps) {
   const tone = toneClasses[toast.variant];
 
   return (
-    <div className="pointer-events-none fixed right-6 top-24 z-[1200]">
+    <div className="pointer-events-none fixed right-6 top-24 z-[100000]">
       <div
         key={toast.id}
         role="status"

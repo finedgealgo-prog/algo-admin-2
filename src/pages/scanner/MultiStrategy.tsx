@@ -5,6 +5,8 @@ import type { MouseEvent } from "react";
 import PageBreadcrumb from "../../components/common/PageBreadCrumb";
 import PageMeta from "../../components/common/PageMeta";
 import StatusToast, { type ToastMessage } from "../../components/common/StatusToast";
+import { authFetch } from "../../utils/authGuard";
+import { refreshScannerAccess } from "../../utils/scannerAccess";
 
 const SIGMA_API_BASE = ((import.meta.env.VITE_SCANNER_API_BASE_URL as string) || (import.meta.env.VITE_SIGMA_API_BASE_URL as string) || "http://localhost:8000/scanner").replace(/\/+$/, "");
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -1997,10 +1999,12 @@ export default function MultiStrategyPage() {
       });
 
       const endpoint = mode === "rerun" ? "rerun_backtest_from_files" : "multi_strategy_reports";
-      const response = await fetch(`${SIGMA_API_BASE}/${endpoint}`, {
+      // signed in: a re-run uses 1 of the user's daily backtest credits (scanner/credits.py)
+      const response = await authFetch(`${SIGMA_API_BASE}/${endpoint}`, {
         method: "POST",
         body: formData,
       });
+      void refreshScannerAccess();
 
       const json = await response.json().catch(() => ({})) as MultiStrategyApiResponse & { detail?: string };
       if (!response.ok) {

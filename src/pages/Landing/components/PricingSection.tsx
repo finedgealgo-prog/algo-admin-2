@@ -1,95 +1,59 @@
-import { useRef, useState } from "react";
+import { Link } from "react-router";
 import { Reveal, ScrollFill } from "./Common";
 
+// No prices here on purpose: plans are managed from the admin panel and shown after sign-in.
 const PLANS = [
   {
-    name: "Starter",
-    desc: "For small teams getting started.",
-    monthly: 49,
-    yearly: 39,
-    features: ["Strategy session", "Market analysis", "Support by email"],
-    missing: ["Dedicated manager"],
+    name: "Backtest",
+    desc: "See how your strategy did earlier.",
+    unit: "Past data",
+    features: ["Backtest credits, used per run", "Strategy configuration", "P&L and drawdown reports"],
   },
   {
-    name: "Business",
-    desc: "For growing companies.",
-    monthly: 99,
-    yearly: 79,
+    name: "Forward Test",
+    desc: "Try it today without real money.",
+    unit: "Practice",
     featured: true,
-    features: ["Everything in Starter", "Quarterly roadmap", "Priority support", "Dedicated manager"],
-    missing: [],
+    features: ["Its own credit pool", "No real orders placed", "Track positions and MTM"],
   },
   {
-    name: "Enterprise",
-    desc: "For large organisations.",
-    monthly: 199,
-    yearly: 159,
-    features: ["Everything in Business", "On-site workshops", "24/7 phone support", "Custom integrations"],
-    missing: [],
+    name: "Live Trade",
+    desc: "Your rules, working in your account.",
+    unit: "Real money",
+    features: ["Its own credit pool", "Broker / exchange connection", "Live position monitoring"],
   },
 ];
 
 export default function PricingSection() {
-  const [yearly, setYearly] = useState(false);
-  // Prices flip out, swap while hidden, then flip back in
-  const [shownYearly, setShownYearly] = useState(false);
-  const [flipping, setFlipping] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-
-  const setBilling = (next: boolean) => {
-    setYearly(next);
-    setFlipping(true);
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => {
-      setShownYearly(next);
-      setFlipping(false);
-    }, 250);
-  };
-
   return (
     <section className="section pricing" id="pricing">
       <div className="container">
         <div className="section-head center">
           <Reveal as="span" className="eyebrow">
-            Pricing Plans
+            Credit Plans
           </Reveal>
-          <ScrollFill text="Simple Plans For Every Stage" />
-          <Reveal delay={300} className="billing-toggle">
-            <span className={yearly ? "" : "active"} onClick={() => setBilling(false)}>
-              Monthly
-            </span>
-            <button className={`switch ${yearly ? "on" : ""}`} aria-label="Toggle billing" onClick={() => setBilling(!yearly)}>
-              <span />
-            </button>
-            <span className={yearly ? "active" : ""} onClick={() => setBilling(true)}>
-              Yearly <em>-20%</em>
-            </span>
+          <ScrollFill text="Start With A Test. Add The Rest Later." />
+          <Reveal as="p" delay={300}>
+            Current prices, validity and inclusions are shown inside your account. Brokerage, exchange fees and taxes are
+            charged separately by your broker or exchange.
           </Reveal>
         </div>
         <div className="grid-3">
           {PLANS.map((plan, i) => (
             <Reveal key={plan.name} delay={150 + i * 150} className={`price-card ${plan.featured ? "featured" : ""}`}>
-              {plan.featured && <span className="badge">Popular</span>}
               <h4>{plan.name}</h4>
               <p className="price-desc">{plan.desc}</p>
               <div className="price">
-                <sup>$</sup>
-                <span className={`amount ${flipping ? "flip" : ""}`}>{shownYearly ? plan.yearly : plan.monthly}</span>
-                <sub>/mo</sub>
+                <span className="plan-unit">{plan.unit}</span>
               </div>
               <ul>
                 {plan.features.map((f) => (
                   <li key={f}>{f}</li>
                 ))}
-                {plan.missing.map((f) => (
-                  <li key={f} className="off">
-                    {f}
-                  </li>
-                ))}
               </ul>
-              <a href="#" className={`btn ${plan.featured ? "btn-primary" : "btn-outline"}`}>
-                <span>Choose Plan</span>
-              </a>
+              <Link to="/signup" className={`btn ${plan.featured ? "btn-primary" : "btn-outline"}`}>
+                <span>Get Started</span>
+              </Link>
             </Reveal>
           ))}
         </div>

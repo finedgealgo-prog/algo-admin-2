@@ -7,6 +7,7 @@ import {
   LayoutDashboard,
   Layers,
   LineChart,
+  ListTree,
   PlugZap,
   ScanSearch,
   Search,
@@ -25,6 +26,10 @@ import {
 export type SubItem = {
   label: string;
   href: string;
+  /** database menus: a nested group's title (not a link), and how deep the item sits */
+  heading?: boolean;
+  depth?: number;
+  newTab?: boolean;
 };
 
 export type NavItem = {
@@ -112,6 +117,7 @@ export const NAV_ITEMS: NavItem[] = [
       { label: "Backtest", href: "/scanner/backtest" },
       { label: "Multi Strategy", href: "/scanner/multi-strategy" },
       { label: "Combained Backtest", href: "/scanner/combained-backtest" },
+      { label: "Fundamentals", href: "/scanner/fundamentals" },
     ],
   },
   {
@@ -171,6 +177,7 @@ export const ADMIN_NAV_ITEMS: NavItem[] = [
   { id: "admin-pricing-plans", label: "Pricing Plans", icon: Tag, href: "/admin/pricing-plans" },
   { id: "admin-monitors", label: "Monitors", icon: Activity, href: "/admin/monitors" },
   { id: "admin-virtual-trade", label: "Virtual Trade", icon: Zap, href: "/admin/virtual-trade" },
+  { id: "admin-menus", label: "Menu Management", icon: ListTree, href: "/admin/menus" },
 ];
 
 // Investor logins (role "investor") see only these pages. Crypto → Strategy Backtest is
@@ -189,6 +196,29 @@ export const INVESTOR_NAV_ITEMS: NavItem[] = [
 ];
 export const INVESTOR_PATHS = INVESTOR_NAV_ITEMS.flatMap((i) => (i.children ? i.children.map((c) => c.href) : [i.href!]));
 
+// finEdge Scanner for an investor — only when the global investor switch AND their own switch are on
+// (Investors → finEdge Scanner Config / the investor's Edit form; checked by the scanner API too).
+export const INVESTOR_SCANNER_ITEM: NavItem = {
+  id: "scanner",
+  label: "finEdge Scanner",
+  icon: ScanSearch,
+  children: [{ label: "Backtest", href: "/scanner/backtest" }],
+};
+// Backtest is always there; EOD Score and Portfolio only when switched on for the investor
+// (Investors → Scanner config → Menus).
+const INVESTOR_SCANNER_EXTRAS: { href: string; label: string; flag: "eod_score_enabled" | "portfolio_menu_enabled" }[] = [
+  { href: "/scanner/eod-score", label: "EOD Score", flag: "eod_score_enabled" },
+  { href: "/scanner/portfolio", label: "Portfolio", flag: "portfolio_menu_enabled" },
+];
+export function investorScannerItem(access?: { eod_score_enabled?: boolean; portfolio_menu_enabled?: boolean } | null): NavItem {
+  const extra = INVESTOR_SCANNER_EXTRAS.filter((e) => access?.[e.flag]).map((e) => ({ label: e.label, href: e.href }));
+  const [backtest] = INVESTOR_SCANNER_ITEM.children!;
+  return { ...INVESTOR_SCANNER_ITEM, children: [...extra.filter((e) => e.href === "/scanner/eod-score"), backtest, ...extra.filter((e) => e.href !== "/scanner/eod-score")] };
+}
+export function investorScannerPaths(access?: { eod_score_enabled?: boolean; portfolio_menu_enabled?: boolean } | null): string[] {
+  return investorScannerItem(access).children!.map((c) => c.href);
+}
+
 // Extra menu for a sub-admin (role "subadmin"): manage investor logins.
 export const INVESTORS_NAV_ITEM: NavItem = {
   id: "investors",
@@ -199,6 +229,7 @@ export const INVESTORS_NAV_ITEM: NavItem = {
     { label: "Investor History", href: "/investors/history" },
     { label: "API Accounts", href: "/investors/accounts" },
     { label: "AlgoTest Accounts", href: "/crypto/algotest-accounts" },
+    { label: "finEdge Scanner Config", href: "/investors/scanner-config" },
   ],
 };
 

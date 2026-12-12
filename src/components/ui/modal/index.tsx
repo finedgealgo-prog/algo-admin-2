@@ -15,7 +15,7 @@ interface ModalProps {
 }
 
 const DEFAULT_CLOSE_BUTTON_CLASSNAME =
-  "flex h-10 w-10 items-center justify-center rounded-full bg-surface-alt text-body transition-colors hover:bg-primary hover:text-white";
+  "flex h-9 w-9 items-center justify-center rounded-full bg-surface-alt text-body transition-colors hover:bg-primary hover:text-white";
 
 export const Modal: React.FC<ModalProps> = ({
   isOpen,
@@ -83,11 +83,12 @@ export const Modal: React.FC<ModalProps> = ({
         {showCloseButton && (
           <button
             onClick={onClose}
-            className={`absolute right-4 top-4 z-999 sm:right-5 sm:top-5 ${closeButtonClassName}`}
+            // 36px at 12px from the top ends above the line under a 56px header bar, so it never overlaps it
+            className={`absolute right-3 top-3 z-999 ${closeButtonClassName}`}
           >
             <svg
-              width="24"
-              height="24"
+              width="20"
+              height="20"
               viewBox="0 0 24 24"
               fill="none"
               xmlns="http://www.w3.org/2000/svg"

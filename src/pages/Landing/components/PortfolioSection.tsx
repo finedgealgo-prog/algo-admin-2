@@ -2,9 +2,9 @@ import { useEffect, useRef } from "react";
 import { ArrowButton, ArrowIcon, Reveal, TextAnim } from "./Common";
 
 const WORKS = [
-  { year: 2025, title: "Growth strategy for a fast-scaling retail brand.", art: "art-p1" },
-  { year: 2025, title: "Digital banking platform built for millions of users.", art: "art-p2" },
-  { year: 2024, title: "Complete brand relaunch for a modern wellness startup.", art: "art-p3" },
+  { step: "Step 1", title: "Create your rules: what to buy or sell, when to enter and where to stop.", art: "art-p1" },
+  { step: "Step 2", title: "Test them on past market data and check the worst days, not only the best.", art: "art-p2" },
+  { step: "Step 3", title: "Practise without real money first. Go live when you are ready.", art: "art-p3" },
 ];
 
 // Staggered timeline (1s per card, 0.3s apart); SCRUB ≈ seconds the motion trails the scroll
@@ -80,19 +80,19 @@ export default function PortfolioSection() {
           {/* Sticky: stays pinned while the cards scroll past */}
           <div className="portfolio-pin">
             <Reveal as="span" anim="rise-up" className="pill-title">
-              Explore Portfolio
+              How It Works
             </Reveal>
-            <TextAnim text="Our Recent Work Examples." />
+            <TextAnim text="Create. Test. Go Live." />
             <Reveal as="p" anim="rise-up" delay={300}>
-              Real projects with measurable results for every client.
+              Three simple steps. No coding needed.
             </Reveal>
-            <ArrowButton href="#" label="Explore more" delay={500} />
+            <ArrowButton href="#pricing" label="See plans" delay={500} />
           </div>
         </div>
         <ul ref={listRef} className="case-list">
           {WORKS.map((w, i) => (
             <li
-              key={w.title}
+              key={w.step}
               className="case-card"
               ref={(el) => {
                 cardRefs.current[i] = el;
@@ -104,11 +104,11 @@ export default function PortfolioSection() {
                 <div className={`art ${w.art}`} />
               </div>
               <div className="case-body">
-                <span>[{w.year}]</span>
+                <span>[{w.step}]</span>
                 <h3>
-                  <a href="#">{w.title}</a>
+                  <a href="#pricing">{w.title}</a>
                 </h3>
-                <a href="#" className="case-link" aria-label="View project">
+                <a href="#pricing" className="case-link" aria-label="See plans">
                   <ArrowIcon />
                 </a>
               </div>

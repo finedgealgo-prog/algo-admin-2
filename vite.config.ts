@@ -13,6 +13,10 @@ import svgr from "vite-plugin-svgr";
 // VITE_BASE_PATH=/algo-2/ (.env.production) because it's served at finedgealgo.com/algo-2.
 export default defineConfig(({ mode }) => ({
   base: loadEnv(mode, process.cwd(), "").VITE_BASE_PATH || "/",
+  server: {
+    host: true,
+    allowedHosts: [".ngrok-free.app", ".ngrok.app", ".ngrok.io"],
+  },
   plugins: [
     react(),
     svgr({

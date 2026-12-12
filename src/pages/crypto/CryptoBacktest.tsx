@@ -579,7 +579,7 @@ const thCls =
 
 /** `embedded`: the strategies are handed in (Crypto → Strategy scan) instead of loaded from the
  *  uploaded portfolio; the page then shows its full result view without the date/Backtest bar. */
-export default function CryptoBacktest({ embedded }: { embedded?: { rows: StrategyRow[]; chargesOn?: boolean; feeModel?: FeeModel; onChecked?: (changes: [string, boolean][]) => void; onSaveQty?: (qty: Record<string, number>) => Promise<void>; settingsAction?: (rows: StrategyRow[]) => ReactNode; onViewConfig?: (row: StrategyRow) => void } } = {}) {
+export default function CryptoBacktest({ embedded, source = "own", hideTitle = false }: { /** which stored dataset to backtest */ source?: "own" | "old" | "cryptox"; hideTitle?: boolean; embedded?: { rows: StrategyRow[]; chargesOn?: boolean; feeModel?: FeeModel; onChecked?: (changes: [string, boolean][]) => void; onSaveQty?: (qty: Record<string, number>) => Promise<void>; settingsAction?: (rows: StrategyRow[]) => ReactNode; onViewConfig?: (row: StrategyRow) => void } } = {}) {
   const [loaded, setLoaded] = useState(Boolean(embedded));
   const [error, setError] = useState<string | null>(null);
   const [portfolioName, setPortfolioName] = useState("");
@@ -662,8 +662,8 @@ export default function CryptoBacktest({ embedded }: { embedded?: { rows: Strate
     let alive = true;
     setFetching(true);
     const url = query
-      ? `${DATA_URL}?${new URLSearchParams({ start_date: query.start, end_date: query.end })}`
-      : `${DATA_URL}?include_trades=false`;
+      ? `${DATA_URL}?${new URLSearchParams({ start_date: query.start, end_date: query.end, source })}`
+      : `${DATA_URL}?include_trades=false&source=${source}`;
     authFetch(url)
       .then(async (r) => {
         if (!r.ok) {
@@ -740,7 +740,7 @@ export default function CryptoBacktest({ embedded }: { embedded?: { rows: Strate
     return () => {
       alive = false;
     };
-  }, [query, embeddedRows]);
+  }, [query, embeddedRows, source]);
 
   const fx = currency === "INR" ? rate : 1;
   const symbol = currency === "INR" ? "₹" : "$";
@@ -998,7 +998,7 @@ export default function CryptoBacktest({ embedded }: { embedded?: { rows: Strate
 
   return (
     <>
-      {!embedded && (
+      {!embedded && !hideTitle && (
         <PageMeta
           title="Crypto Strategy Backtest"
           description="Crypto algo backtest result"
@@ -1009,7 +1009,7 @@ export default function CryptoBacktest({ embedded }: { embedded?: { rows: Strate
         {/* Header */}
         <div className="nx-fade-up flex flex-wrap items-end justify-between gap-4">
           <div>
-            {!embedded && (
+            {!embedded && !hideTitle && (
               <h1 className="font-heading text-2xl font-extrabold tracking-tight text-heading">
                 Strategy Backtest
               </h1>

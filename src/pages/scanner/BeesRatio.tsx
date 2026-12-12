@@ -3,6 +3,8 @@ import Chart from "react-apexcharts";
 import type { ApexOptions } from "apexcharts";
 import PageBreadcrumb from "../../components/common/PageBreadCrumb";
 import PageMeta from "../../components/common/PageMeta";
+import { authFetch } from "../../utils/authGuard";
+import { refreshScannerAccess } from "../../utils/scannerAccess";
 
 const SIGMA_API_BASE = ((import.meta.env.VITE_SCANNER_API_BASE_URL as string) || (import.meta.env.VITE_SIGMA_API_BASE_URL as string) || "http://localhost:8000/scanner").replace(/\/+$/, "");
 
@@ -687,7 +689,8 @@ export default function BeesRatioPage() {
     setResult(null);
 
     try {
-      const response = await fetch(`${SIGMA_API_BASE}/bees_ratio_backtest`, {
+      // signed in: each backtest uses 1 of the user's daily credits (scanner/credits.py)
+      const response = await authFetch(`${SIGMA_API_BASE}/bees_ratio_backtest`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -702,6 +705,7 @@ export default function BeesRatioPage() {
           end_date: form.endDate,
         }),
       });
+      void refreshScannerAccess();
       const json = await response.json().catch(() => ({}));
       if (!response.ok) {
         throw new Error((json && (json.detail || json.message)) || "Backtest failed.");

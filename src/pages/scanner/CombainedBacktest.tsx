@@ -4,6 +4,8 @@ import type { ApexOptions } from "apexcharts";
 import PageBreadcrumb from "../../components/common/PageBreadCrumb";
 import PageMeta from "../../components/common/PageMeta";
 import StatusToast, { type ToastMessage } from "../../components/common/StatusToast";
+import { authFetch } from "../../utils/authGuard";
+import { refreshScannerAccess } from "../../utils/scannerAccess";
 
 const SCANNER_API_BASE = ((import.meta.env.VITE_SCANNER_API_BASE_URL as string) || "http://localhost:8000/scanner").replace(/\/+$/, "");
 
@@ -489,11 +491,13 @@ export default function CombainedBacktestPage() {
     try {
       const responses = await Promise.all(
         strategies.map(async (strategy, index) => {
-          const response = await fetch(`${SCANNER_API_BASE}/run_backtest`, {
+          // signed in: each backtest uses 1 of the user's daily credits (scanner/credits.py)
+          const response = await authFetch(`${SCANNER_API_BASE}/run_backtest`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(buildBacktestPayload(strategy)),
           });
+          void refreshScannerAccess();
           const json = await response.json().catch(() => ({}));
           if (!response.ok) {
             throw new Error(json?.detail || `Unable to fetch backtest for Strategy ${index + 1}.`);

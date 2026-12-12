@@ -12,6 +12,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@types/sortablejs": "^1.15.9",
     "apexcharts": "^4.4.0",
     "clsx": "^2.1.1",
     "lucide-react": "^1.33.0",
@@ -20,6 +21,7 @@
     "react-dom": "^19.0.0",
     "react-helmet-async": "^2.0.5",
     "react-router": "^7.1.5",
+    "sortablejs": "^1.15.7",
     "tailwind-merge": "^3.0.1"
   },
   "devDependencies": {

@@ -1,4 +1,4 @@
-import { ArrowButton, Avatars, Counter, Reveal, SpeedLayer, TextAnim } from "./Common";
+import { ArrowButton, Counter, Reveal, SpeedLayer, TextAnim } from "./Common";
 
 export default function AboutSection() {
   return (
@@ -6,27 +6,26 @@ export default function AboutSection() {
       <div className="container">
         <div className="story-top">
           <Reveal anim="rise-up" delay={300} className="story-count">
-            <span className="pill-title">Consulting Agency</span>
+            <span className="pill-title">Rules Before Rupees</span>
             <h2>
-              <Counter target={25} />
-              <sup>+</sup>
+              <Counter target={3} />
             </h2>
-            <h3>Years of consulting experience.</h3>
+            <h3>Steps: backtest, practise, go live.</h3>
           </Reveal>
           <div className="story-content">
-            <TextAnim text="Empowering Businesses With Smart Strategies That Drive Lasting Growth." />
+            <TextAnim text="Your Best Decisions Happen Before The Market Opens." />
             <Reveal as="p" anim="rise-up" delay={300}>
-              We combine research, strategy and technology to help companies spot openings early, cut risk and grow with
-              confidence. From first workshop to final launch, our team stays focused on results you can measure.
+              Anyone can sound calm on a Sunday. The trouble starts when the screen turns red. We do algo trading so the
+              plan you made with a clear head is the plan that runs, whether it is NIFTY, BANKNIFTY and SENSEX options in
+              India or BTC and ETH options in crypto. You write the rules. The software does not second-guess them.
             </Reveal>
-            <ArrowButton href="#contact" label="More About Us" delay={500} />
+            <ArrowButton href="#projects" label="Walk through it" delay={500} />
           </div>
         </div>
         <div className="story-image">
           <SpeedLayer speed={0.8} className="art art-wide" />
           <div className="story-info">
-            <Avatars />
-            <h5>More than 25K client reviews</h5>
+            <h5>Your rules. Your account. Your call.</h5>
           </div>
         </div>
       </div>

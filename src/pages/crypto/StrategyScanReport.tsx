@@ -221,7 +221,7 @@ export function Analysis({ data, isDark, mainLabel, compare }: { data: Analysed;
   );
 }
 
-function StrategyScanReport({ url, completed, running, initialSelected }: { url: string; completed: number; running: boolean; initialSelected?: { time: string; day: string }[] }) {
+function StrategyScanReport({ url, completed, running, initialSelected, exitTime }: { url: string; completed: number; running: boolean; exitTime?: string; initialSelected?: { time: string; day: string }[] }) {
   const { theme } = useTheme();
   const isDark = theme === "dark";
   const [results, setResults] = useState<ScanResult[]>([]);
@@ -444,7 +444,7 @@ function StrategyScanReport({ url, completed, running, initialSelected }: { url:
                         </th>
                       );
                     })()}
-                    {["#", "Entry time", ...(metrics.length > 1 ? ["Avg rank"] : []), "Overall Profit", "Max Drawdown", "Duration of Max DD", "Return/MaxDD", "Win %", "Reward:Risk", "Expectancy", "Max Profit (Day)", "Max Loss (Day)", "Win Streak", "Losing Streak", "Trades", "Label", ""].map((h, i) => (
+                    {["#", "Entry time", "Exit time", ...(metrics.length > 1 ? ["Avg rank"] : []), "Overall Profit", "Max Drawdown", "Duration of Max DD", "Return/MaxDD", "Win %", "Reward:Risk", "Expectancy", "Max Profit (Day)", "Max Loss (Day)", "Win Streak", "Losing Streak", "Trades", "Label", ""].map((h, i) => (
                       <th key={i} className={th}>{h}</th>
                     ))}
                   </tr>
@@ -460,6 +460,7 @@ function StrategyScanReport({ url, completed, running, initialSelected }: { url:
                         </td>
                         <td className={td}>{i + 1}</td>
                         <td className={`${td} font-bold`}>{r.time}</td>
+                        <td className={td}>{exitTime || "—"}</td>
                         {metrics.length > 1 && <td className={td}>{r.score.toFixed(1)}</td>}
                         <td className={td}>{money(r.stats.total)}</td>
                         <td className={td}>{money(r.stats.dd.mdd)}</td>
@@ -496,7 +497,7 @@ function StrategyScanReport({ url, completed, running, initialSelected }: { url:
                     );
                   })}
                   {!byDay.lists[d].length && (
-                    <tr><td colSpan={18} className={`${td} !text-center text-muted`}>No trades on this day</td></tr>
+                    <tr><td colSpan={19} className={`${td} !text-center text-muted`}>No trades on this day</td></tr>
                   )}
                 </tbody>
               </table>

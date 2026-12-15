@@ -128,7 +128,7 @@ const emptyStats = () => (emptyStatsCache ??= computeStats([], 0));
 // quantities offered in the Qty dropdown of the combined result (0 = not counted)
 const QTY_OPTIONS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 25, 30, 40, 50, 75, 100];
 
-export type StrategyRow = SettingsRow & { trades: Trade[]; /** entry time shown in its own header row (scan results) */ entryTime?: string };
+export type StrategyRow = SettingsRow & { trades: Trade[]; /** entry time shown in its own header row (scan results) */ entryTime?: string; /** exit time of the backtest strategy, shown under the entry time */ exitTime?: string };
 
 /** USD notional (both fills) and trading fee of one trade at multiplier 1. The premium cap uses the
  *  SLIPPED fill price (verified to the paisa against AlgoTest): a sell fills at entry×(1−s) and exits at
@@ -763,7 +763,16 @@ export default function CryptoBacktest({ embedded, source = "own", hideTitle = f
   // Results are computed from a deferred copy of the rows: typing in the settings
   // (slippage, multiplier…) updates the inputs immediately and the heavy recalculation
   // + chart redraw follow in the background instead of blocking every keystroke.
-  const calcRows = useDeferredValue(rows);
+  const deferredRows = useDeferredValue(rows);
+  // day tabs: every number below is for trades entered on that weekday only ("all" = every day the strategy runs)
+  const [dayView, setDayView] = useState<Weekday | "all">("all");
+  const calcRows = useMemo(
+    () =>
+      dayView === "all"
+        ? deferredRows
+        : deferredRows.map((r) => ({ ...r, weekdays: Object.fromEntries(WEEKDAYS.map((d) => [d, d === dayView && r.weekdays[d]])) as Weekdays })),
+    [deferredRows, dayView],
+  );
   const { aggList, aggTrades, perStrategy, charges } = useMemo(() => {
     const agg: Periods = {};
     let aggCount = 0;
@@ -1115,6 +1124,21 @@ export default function CryptoBacktest({ embedded, source = "own", hideTitle = f
               />
             </div>
 
+            <div role="tablist" className="flex flex-wrap gap-1.5">
+              {(["all", ...WEEKDAYS] as const).map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  role="tab"
+                  aria-selected={dayView === d}
+                  onClick={() => setDayView(d)}
+                  className={`rounded-md border px-4 py-1.5 text-[13px] font-semibold capitalize ${dayView === d ? "border-primary bg-primary text-white" : "border-border text-body hover:border-primary"}`}
+                >
+                  {d === "all" ? "All days combined" : d}
+                </button>
+              ))}
+            </div>
+
             {/* Fixed bottom bar: dates + Backtest button, visible while scrolling */}
             {!embedded && <BacktestDateRange
               min={dataRange.first}
@@ -1278,6 +1302,45 @@ export default function CryptoBacktest({ embedded, source = "own", hideTitle = f
               </div>
             </div>
 
+            {/* strategies ranked on the chosen weekday (or all days) */}
+            <div className={cardCls}>
+              <SectionHead
+                icon={Icon.table}
+                title={dayView === "all" ? "Best strategies · all days combined" : `Best strategies · ${dayView[0].toUpperCase()}${dayView.slice(1)}`}
+                caption="Ranked by Return / Max DD; click a day tab above to rank for that weekday"
+              />
+              <div className="overflow-x-auto rounded-xl border border-border">
+                <table className="w-full border-separate border-spacing-0 text-[13px]">
+                  <thead>
+                    <tr>
+                      {["#", "Strategy", "Overall Profit", "Max Drawdown", "Return/MaxDD", "Win %", "Trades"].map((h, i) => (
+                        <th key={h} className={`border-b border-border bg-surface-alt px-3 py-2.5 text-[11px] font-bold uppercase text-body ${i < 2 ? "text-left" : "text-right"}`}>{h}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {calcRows
+                      .filter((r) => r.checked && (strategyStats[r.id]?.trades ?? 0) > 0)
+                      .sort((a, b) => (strategyStats[b.id]?.returnToMdd ?? -Infinity) - (strategyStats[a.id]?.returnToMdd ?? -Infinity))
+                      .map((r, i) => {
+                        const st = strategyStats[r.id];
+                        return (
+                          <tr key={r.id}>
+                            <td className="border-b border-border px-3 py-2 text-body">{i + 1}</td>
+                            <td className="border-b border-border px-3 py-2 font-semibold text-heading">{r.name}</td>
+                            <td className="border-b border-border px-3 py-2 text-right tabular-nums text-body">{money(st.total)}</td>
+                            <td className="border-b border-border px-3 py-2 text-right tabular-nums text-body">{money(st.dd.mdd)}</td>
+                            <td className="border-b border-border px-3 py-2 text-right font-semibold tabular-nums text-heading">{num2(st.returnToMdd)}</td>
+                            <td className="border-b border-border px-3 py-2 text-right tabular-nums text-body">{num2(st.winPct)}</td>
+                            <td className="border-b border-border px-3 py-2 text-right tabular-nums text-body">{st.trades}</td>
+                          </tr>
+                        );
+                      })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
             {/* Statistic × (Aggregate + strategies) */}
             <div className={cardCls}>
               <SectionHead
@@ -1404,6 +1467,23 @@ export default function CryptoBacktest({ embedded, source = "own", hideTitle = f
                             {r.entryTime && (
                               <span className={`inline-block rounded-md px-2 py-0.5 text-[13px] font-bold tabular-nums ${r.checked ? "bg-amber-500/20 text-amber-600 dark:text-amber-400" : "bg-surface text-muted/60 line-through"}`}>
                                 {r.entryTime}
+                              </span>
+                            )}
+                          </th>
+                        ))}
+                      </tr>
+                    )}
+                    {rows.some((r) => r.exitTime) && (
+                      <tr>
+                        <th className="sticky left-0 z-30 border-b border-r border-border bg-surface-alt px-4 py-2 text-left text-[11px] font-bold uppercase tracking-wide text-body">
+                          Exit time
+                        </th>
+                        <th className="sticky left-[200px] z-30 border-b border-r border-border bg-surface-alt px-3 py-2" />
+                        {rows.map((r) => (
+                          <th key={r.id} className="border-b border-r border-border bg-surface-alt px-2 py-2 text-center">
+                            {r.exitTime && (
+                              <span className={`inline-block rounded-md px-2 py-0.5 text-[13px] font-bold tabular-nums ${r.checked ? "bg-sky-500/20 text-sky-600 dark:text-sky-400" : "bg-surface text-muted/60 line-through"}`}>
+                                {r.exitTime}
                               </span>
                             )}
                           </th>

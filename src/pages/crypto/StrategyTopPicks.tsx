@@ -28,7 +28,7 @@ import CryptoBacktest, {
 import { Analysis, METRICS } from "./StrategyScanReport";
 import type { ScanSummary } from "./StrategyDayCombine";
 import { WEEKDAYS, type Weekday } from "./cryptoBacktestTypes";
-import { useScanQty } from "./useScanQty";
+import { useScanQtyDraft } from "./useScanQty";
 import PickConfigModal from "./PickConfigModal";
 import AlgoTestImport from "./AlgoTestImport";
 
@@ -36,11 +36,14 @@ const importButton = (rows: StrategyRow[]) => <AlgoTestImport rows={rows} />;
 
 const ALGO2 = ((import.meta.env.VITE_ALGO2_API_BASE_URL as string) || "http://localhost:8010").replace(/\/+$/, "");
 const SCAN_URL = `${ALGO2}/crypto/strategy-scan/jobs`;
-const OFF_URL = `${ALGO2}/crypto/strategy-scan/prefs/combine-off`;
 const PICKS_URL = `${ALGO2}/crypto/strategy-scan/prefs/top-picks`;
 const TOP_OFF_URL = `${ALGO2}/crypto/strategy-scan/prefs/top-off`;
-const TOP_OPTIONS = [10, 20, 30, 50];
-const TOP_KEY = "strategyScan.topN";
+const SNAP_URL = `${ALGO2}/crypto/strategy-scan/snapshots`;
+// unsaved ticks (kept while switching tabs, dropped on reload); null = nothing changed
+let draftPicks: string[] | null = null;
+// 0 = All: every selected entry time of the day is listed
+const TOP_OPTIONS = [10, 20, 30, 50, 0];
+const TOP_KEY = "strategyScan.topN.v2";
 
 type Pick = { time: string; day: Weekday };
 type Settings = { slippage: number; chargesOn: boolean; fee: FeeModel };
@@ -65,6 +68,10 @@ const th = "border-b border-border bg-surface-alt px-3 py-2.5 text-right text-[1
 const td = "border-b border-border px-3 py-2.5 text-right tabular-nums text-heading whitespace-nowrap";
 const primaryBtn = "rounded-md bg-primary px-5 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50";
 
+// a saved set: the chosen days, the ticked entry times (jobId|time|day) and their qty
+type Snapshot = { _id: string; name: string; days: Weekday[]; top: number; metrics: string[]; picks: string[]; qty: Record<string, number>; created_at: string; updated_at: string };
+const dayOfId = (id: string) => id.split("|").pop() ?? "";
+
 type Candidate = { id: string; job: ScanSummary; pick: Pick; stats: Stats; list: Period[] };
 
 export default function StrategyTopPicks({ jobs }: { jobs: ScanSummary[] }) {
@@ -73,7 +80,7 @@ export default function StrategyTopPicks({ jobs }: { jobs: ScanSummary[] }) {
   const [dayTab, setDayTab] = useState<Weekday>("monday");
   const [top, setTopState] = useState<number>(() => {
     const n = Number(localStorage.getItem(TOP_KEY));
-    return TOP_OPTIONS.includes(n) ? n : 20;
+    return localStorage.getItem(TOP_KEY) !== null && TOP_OPTIONS.includes(n) ? n : 0;
   });
   const setTop = (n: number) => {
     localStorage.setItem(TOP_KEY, String(n));
@@ -82,23 +89,33 @@ export default function StrategyTopPicks({ jobs }: { jobs: ScanSummary[] }) {
   const [metrics, setMetrics] = useState<string[]>(["rmdd"]);
   const [settings, setSettings] = useState<Settings>(readSettings);
   const [byJob, setByJob] = useState<Record<string, { sig: string; byTime: Record<string, Trade[]> }>>({});
-  const [off, setOff] = useState<string[] | null>(null);
   const [picks, setPicks] = useState<string[] | null>(null);
+  const [picksDirty, setPicksDirty] = useState(draftPicks !== null);
   const [shown, setShown] = useState(0);
   const [error, setError] = useState("");
-  const { qty, qtyOf, saveQty } = useScanQty();
+  const { qty, qtyOf, saveQty, commit: commitQty, dirty: qtyDirty } = useScanQtyDraft();
   // eye icon next to a strategy's Qty: its configuration in a popup
   const [viewRow, setViewRow] = useState<StrategyRow | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
   const detailRef = useRef<HTMLDivElement>(null);
   const { theme } = useTheme();
-
-  // what Day-wise combine has switched off, and this tab's own ticks (both in the DB)
+  // saved sets; the one currently opened (Update overwrites it, Save as new keeps it)
+  const [snaps, setSnaps] = useState<Snapshot[]>([]);
+  const [activeSnap, setActiveSnap] = useState<{ id: string; name: string } | null>(null);
+  const [saveName, setSaveName] = useState<string | null>(null); // not null = name box open
+  const [snapMsg, setSnapMsg] = useState("");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const loadSnaps = () =>
+    authFetch(SNAP_URL)
+      .then(async (r) => (r.ok ? ((await r.json()) as { snapshots: Snapshot[] }).snapshots : []))
+      .catch(() => [] as Snapshot[])
+      .then(setSnaps);
   useEffect(() => {
-    authFetch(OFF_URL)
-      .then(async (r) => (r.ok ? ((await r.json()) as { off: string[] }).off : []))
-      .catch(() => [] as string[])
-      .then(setOff);
+    void loadSnaps();
+  }, []);
+
+  // this tab's own ticks (in the DB, separate from Day-wise combine's on/off)
+  useEffect(() => {
     const json = <T,>(url: string, key: string) =>
       authFetch(url)
         .then(async (r) => (r.ok ? ((await r.json()) as Record<string, T>)[key] : null))
@@ -107,6 +124,7 @@ export default function StrategyTopPicks({ jobs }: { jobs: ScanSummary[] }) {
     // list (top-off): fold them into the ticks once, then empty that list.
     Promise.all([json<string[]>(PICKS_URL, "picks"), json<string[]>(TOP_OFF_URL, "off")]).then(([saved, oldOff]) => {
       const list = saved ?? [];
+      if (draftPicks) return setPicks(draftPicks);
       if (!oldOff?.length) return setPicks(list);
       const next = list.filter((id) => !oldOff.includes(id));
       setPicks(next);
@@ -125,13 +143,15 @@ export default function StrategyTopPicks({ jobs }: { jobs: ScanSummary[] }) {
       changes.forEach(([id, on]) => (on ? next.add(id) : next.delete(id)));
       if (next.size === cur.length && cur.every((x) => next.has(x))) return cur;
       const list = Array.from(next);
-      void authFetch(PICKS_URL, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ picks: list }) });
+      draftPicks = list;
+      setPicksDirty(true);
       return list;
     });
 
   const savePicks = (next: string[]) => {
     setPicks(next);
-    void authFetch(PICKS_URL, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ picks: next }) });
+    draftPicks = next;
+    setPicksDirty(true);
   };
   const toggle = (id: string) => picks && savePicks(picks.includes(id) ? picks.filter((x) => x !== id) : [...picks, id]);
 
@@ -142,17 +162,15 @@ export default function StrategyTopPicks({ jobs }: { jobs: ScanSummary[] }) {
       return next;
     });
 
-  // the entry times listed in Day-wise combine (selected in the report, not switched off)
+  // every entry time selected in a backtest's report, whatever Day-wise combine has switched on or off
   const pool = useMemo(
     () =>
-      off === null
-        ? []
-        : jobs.flatMap((job) =>
+      jobs.flatMap((job) =>
             ((job.selected ?? []) as Pick[])
-              .filter((p) => (WEEKDAYS as readonly string[]).includes(p.day) && !off.includes(pickId(job._id, p)))
+              .filter((p) => (WEEKDAYS as readonly string[]).includes(p.day))
               .map((pick) => ({ job, pick, id: pickId(job._id, pick) })),
           ),
-    [jobs, off],
+    [jobs],
   );
 
   // trades of every backtest that has a pick on a chosen day (or a ticked pick), once per set of picks
@@ -224,7 +242,7 @@ export default function StrategyTopPicks({ jobs }: { jobs: ScanSummary[] }) {
       out[d] = all
         .map((c) => ({ ...c, score: (total.get(c.id) ?? 0) / Math.max(1, chosen.length) }))
         .sort((a, b) => a.score - b.score || better(chosen[0])(a, b))
-        .slice(0, top);
+        .slice(0, top || undefined);
     });
     return out;
   }, [candidates, days, metrics, top]);
@@ -255,6 +273,7 @@ export default function StrategyTopPicks({ jobs }: { jobs: ScanSummary[] }) {
         name: `${c.job.name} · ${c.pick.time} · ${cap(c.pick.day).slice(0, 3)}`,
         ticker: "",
         entryTime: c.pick.time,
+        exitTime: c.job.exit_time,
         checked: Boolean(picks?.includes(id)),
         multiplier: qtyOf(id),
         weekdays: Object.fromEntries(WEEKDAYS.map((d) => [d, d === c.pick.day])) as StrategyRow["weekdays"],
@@ -279,15 +298,69 @@ export default function StrategyTopPicks({ jobs }: { jobs: ScanSummary[] }) {
     savePicks(on ? Array.from(new Set([...picks, ...ids])) : picks.filter((x) => !ids.includes(x)));
   };
 
+  // ticked entry times of the chosen days with their qty, as one saved set
+  const snapBody = (name: string) => {
+    const ids = (picks ?? []).filter((id) => days.includes(dayOfId(id) as Weekday) && pool.some((c) => c.id === id));
+    return { name, days, top, metrics, picks: ids, qty: Object.fromEntries(ids.map((id) => [id, qtyOf(id)])) };
+  };
+  const writeSnap = async (method: "POST" | "PUT", name: string, id?: string) => {
+    setSnapMsg("");
+    try {
+      const r = await authFetch(id ? `${SNAP_URL}/${id}` : SNAP_URL, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(snapBody(name)) });
+      if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { detail?: string }).detail ?? `HTTP ${r.status}`);
+      const saved = (await r.json()) as Snapshot;
+      if (draftPicks !== null) {
+        const pr = await authFetch(PICKS_URL, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ picks: draftPicks }) });
+        if (!pr.ok) throw new Error(`HTTP ${pr.status}`);
+        draftPicks = null;
+        setPicksDirty(false);
+      }
+      await commitQty();
+      setActiveSnap({ id: saved._id, name: saved.name });
+      setSaveName(null);
+      setSnapMsg(`Saved "${saved.name}" (${saved.picks.length} entry times)`);
+      void loadSnaps();
+    } catch (e) {
+      setSnapMsg(`Could not save: ${(e as Error).message}`);
+    }
+  };
+  // view details of a saved set: its days, ticks and qty come back; the top list of those days is rebuilt below
+  const openSnap = async (sn: Snapshot) => {
+    const dayList = WEEKDAYS.filter((d) => sn.days.includes(d));
+    if (!dayList.length || picks === null) return;
+    const keep = picks.filter((id) => !dayList.includes(dayOfId(id) as Weekday));
+    setDays(dayList);
+    setDayTab(dayList[0]);
+    if (TOP_OPTIONS.includes(sn.top)) setTop(sn.top);
+    if (sn.metrics.length) setMetrics(sn.metrics);
+    savePicks([...keep, ...sn.picks]);
+    try {
+      await saveQty(Object.fromEntries(sn.picks.map((id) => [id, sn.qty[id] ?? 1])));
+    } catch {
+      /* qty stays as it was */
+    }
+    setActiveSnap({ id: sn._id, name: sn.name });
+    setSaveName(null);
+    setSnapMsg("");
+    setShown((n) => n + 1);
+    window.setTimeout(() => detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+  };
+  const removeSnap = async (sn: Snapshot) => {
+    if (!window.confirm(`Delete saved set "${sn.name}"?`)) return;
+    await authFetch(`${SNAP_URL}/${sn._id}`, { method: "DELETE" });
+    if (activeSnap?.id === sn._id) setActiveSnap(null);
+    void loadSnaps();
+  };
+
   const otherDays = (picks ?? []).filter((id) => pool.some((c) => c.id === id && !days.includes(c.pick.day))).length;
   const missing = (picks ?? []).filter((id) => !pool.some((c) => c.id === id)).length;
 
   return (
     <div className="space-y-5">
       <div className={cardCls}>
-        <h2 className="text-lg font-semibold text-heading">Top performers · top {top} by day</h2>
+        <h2 className="text-lg font-semibold text-heading">Top performers · {top ? `top ${top}` : "all selected"} by day</h2>
         <p className="mt-1 text-[13px] text-muted">
-          Ranks only the entry times in your Day-wise combine list (selected in a backtest's report and still ticked there). Choose the weekdays,
+          Ranks every entry time you selected in a backtests' reports (Day-wise combine's on/off does not matter; the ticks here are kept separately). Choose the weekdays,
           tick the best ones and press Show combined result. Ticks are saved.
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
@@ -353,13 +426,13 @@ export default function StrategyTopPicks({ jobs }: { jobs: ScanSummary[] }) {
             <label className="ml-auto flex items-center gap-2 text-[12px] text-muted">
               Show top
               <select value={top} onChange={(e) => setTop(Number(e.target.value))} className="cursor-pointer rounded-md border border-border bg-card px-2 py-1.5 text-[13px] font-semibold text-heading focus:outline-none">
-                {TOP_OPTIONS.map((n) => <option key={n} value={n}>{n}</option>)}
+                {TOP_OPTIONS.map((n) => <option key={n} value={n}>{n || "All"}</option>)}
               </select>
             </label>
           </div>
           {days.length > 1 && (
             <div className="flex flex-wrap items-center gap-3">
-              <span className="text-[13px] text-muted">Combined result uses the top {top} of every chosen day.</span>
+              <span className="text-[13px] text-muted">Combined result uses {top ? `the top ${top}` : "all"} of every chosen day.</span>
               {(() => {
                 const ids = days.flatMap((d) => (lists[d] ?? []).map((c) => c.id));
                 const all = ids.length > 0 && ids.every((id) => picks?.includes(id));
@@ -375,7 +448,7 @@ export default function StrategyTopPicks({ jobs }: { jobs: ScanSummary[] }) {
             <div key={d} className={cardCls}>
               <h3 className="mb-3 font-semibold capitalize text-heading">
                 {d} · top {lists[d]?.length ?? 0}
-                {countOn(d) > 0 && countOn(d) < top && <span className="ml-2 text-[12px] font-normal normal-case text-muted">(only {countOn(d)} entry times on this day in the Day-wise combine list)</span>}
+                {top > 0 && countOn(d) > 0 && countOn(d) < top && <span className="ml-2 text-[12px] font-normal normal-case text-muted">(only {countOn(d)} entry times on this day selected in the backtests)</span>}
               </h3>
               <div className="overflow-x-auto">
                 {!lists[d]?.length ? (
@@ -482,7 +555,7 @@ export default function StrategyTopPicks({ jobs }: { jobs: ScanSummary[] }) {
           <div>
             <h3 className="font-semibold text-heading">Selected ({selectedRows.length})</h3>
             <p className="text-[12px] text-muted">
-              Ticked entry times on {days.map((d) => cap(d).slice(0, 3)).join(", ") || "no day"}{otherDays ? ` · ${otherDays} ticked on other days are kept but not included` : ""}{missing ? ` · ${missing} ticked earlier are no longer in the Day-wise combine list and are left out` : ""}.
+              Ticked entry times on {days.map((d) => cap(d).slice(0, 3)).join(", ") || "no day"}{otherDays ? ` · ${otherDays} ticked on other days are kept but not included` : ""}{missing ? ` · ${missing} ticked earlier are no longer selected in their backtest and are left out` : ""}.
             </p>
           </div>
           <div className="flex gap-2">
@@ -508,12 +581,78 @@ export default function StrategyTopPicks({ jobs }: { jobs: ScanSummary[] }) {
         )}
       </div>
 
+      <div className={cardCls}>
+        <h3 className="font-semibold text-heading">Saved sets ({snaps.length})</h3>
+        <p className="mb-3 text-[12px] text-muted">Each keeps the day(s), the ticked entry times and their qty. View details brings them back here with that day's top list.</p>
+        {!snaps.length ? (
+          <p className="text-sm text-muted">Nothing saved yet. Tick entry times above and press “Save this selection”.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full border-separate border-spacing-0 text-[13px]">
+              <thead>
+                <tr>{["Name", "Days", "Entry times", "Saved", ""].map((h) => <th key={h} className={`${th} !text-left`}>{h}</th>)}</tr>
+              </thead>
+              <tbody>
+                {snaps.map((sn) => (
+                  <tr key={sn._id} className={activeSnap?.id === sn._id ? "bg-primary/10" : ""}>
+                    <td className={`${td} !text-left font-semibold`}>{sn.name}</td>
+                    <td className={`${td} !text-left`}>{sn.days.map((d) => cap(d).slice(0, 3)).join(", ")}</td>
+                    <td className={`${td} !text-left`}>{sn.picks.length}</td>
+                    <td className={`${td} !text-left`}>{new Date(sn.updated_at).toLocaleString("en-GB")}</td>
+                    <td className={`${td} !text-left`}>
+                      <button type="button" disabled={picks === null} onClick={() => void openSnap(sn)} className="mr-2 rounded-md border border-primary px-3 py-1 text-[12px] font-semibold text-primary hover:bg-primary/10 disabled:opacity-50">View details</button>
+                      <button type="button" onClick={() => void removeSnap(sn)} className="rounded-md border border-border px-3 py-1 text-[12px] font-semibold text-body hover:text-red-500">Delete</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
       {shown > 0 && resultRows.length > 0 && picks !== null && qty !== null && (
         <div className="space-y-2">
           <h2 className="text-lg font-semibold text-heading">Combined result · {selectedRows.length} of {resultRows.length} entry times counted</h2>
           <CryptoBacktest key={`${shown}|${JSON.stringify(settings)}`} embedded={{ rows: resultRows, chargesOn: settings.chargesOn, feeModel: settings.fee, onChecked: setResultChecked, onSaveQty: saveQty, settingsAction: importButton , onViewConfig: setViewRow }} />
         </div>
       )}
+      {/* always-visible bottom bar: Save / Update / Save as */}
+      <div className="sticky bottom-0 z-30 -mx-1 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card px-4 py-3 shadow-lg print:hidden">
+        <div className="min-w-0 flex-1 text-[12px] text-muted">
+          {activeSnap ? <>Opened set: <b className="text-heading">{activeSnap.name}</b></> : "No saved set opened"}{(picksDirty || qtyDirty) && <b className="ml-2 text-amber-500">· Unsaved changes (reload discards them)</b>} · {selectedRows.length} entry time{selectedRows.length === 1 ? "" : "s"} ticked
+          {snapMsg && <span className="ml-2 text-heading">{snapMsg}</span>}
+        </div>
+        {saveName !== null ? (
+          <>
+            <input autoFocus placeholder="Name for this set" value={saveName} onChange={(e) => setSaveName(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && saveName.trim() && void writeSnap("POST", saveName.trim())}
+              className="w-64 rounded-md border border-border bg-card px-3 py-2 text-sm text-heading focus:outline-none" />
+            <button type="button" className={primaryBtn} disabled={!saveName.trim()} onClick={() => void writeSnap("POST", saveName.trim())}>Save</button>
+            <button type="button" className="rounded-md border border-border px-3 py-2.5 text-sm font-semibold text-body" onClick={() => setSaveName(null)}>Cancel</button>
+          </>
+        ) : (
+          <div className="relative">
+            <button type="button" className={primaryBtn} onClick={() => setMenuOpen((o) => !o)}>Save ▾</button>
+            {menuOpen && (
+              <div className="absolute bottom-full right-0 mb-2 w-60 overflow-hidden rounded-md border border-border bg-card text-sm shadow-lg">
+                {([
+                  ["Save", "Save as a new set (asks a name)", !!activeSnap || !selectedRows.length, () => setSaveName("")],
+                  [activeSnap ? `Update “${activeSnap.name}”` : "Update", "Overwrite the opened set", !activeSnap || !selectedRows.length, () => activeSnap && void writeSnap("PUT", activeSnap.name, activeSnap.id)],
+                  ["Save as…", "Keep the opened set, save a copy with a new name", !selectedRows.length, () => setSaveName("")],
+                ] as [string, string, boolean, () => void][]).map(([label, hint, disabled, run]) => (
+                  <button key={label} type="button" disabled={disabled} onClick={() => { setMenuOpen(false); run(); }}
+                    className="block w-full px-4 py-2.5 text-left hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-40">
+                    <span className="block font-semibold text-heading">{label}</span>
+                    <span className="block text-[11px] text-muted">{hint}</span>
+                  </button>
+                ))}
+                {activeSnap && <button type="button" onClick={() => { setMenuOpen(false); setActiveSnap(null); }} className="block w-full border-t border-border px-4 py-2.5 text-left text-[12px] text-muted hover:bg-primary/10">Close opened set</button>}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
       <PickConfigModal row={viewRow} onClose={() => setViewRow(null)} />
     </div>
   );

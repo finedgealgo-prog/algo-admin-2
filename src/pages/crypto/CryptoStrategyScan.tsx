@@ -533,7 +533,7 @@ function ScanPanel({
             <table className="w-full border-separate border-spacing-0 text-[13px]">
               <thead>
                 <tr>
-                  {["Name", "Account", "Created", "Ticker", "Legs", "Exit", "Dates", "Entry times synced", "Status", ""].map((h) => (
+                  {["Name", "Account", "Created", "Ticker", "Legs", "Entry window", "Exit", "Dates", "Entry times synced", "Status", ""].map((h) => (
                     <th key={h} className="border-b border-border bg-surface-alt px-3 py-2.5 text-left text-[11px] font-bold uppercase text-body">{h}</th>
                   ))}
                 </tr>
@@ -541,7 +541,7 @@ function ScanPanel({
               <tbody>
                 {!assetJobs.length && (
                   <tr>
-                    <td colSpan={10} className="px-3 py-6 text-center text-[13px] text-muted">
+                    <td colSpan={11} className="px-3 py-6 text-center text-[13px] text-muted">
                       No {asset === "ETHUSD" ? "ETH" : "BTC"} backtests yet. Set the strategy above on {asset} and start an entry-time backtest.
                     </td>
                   </tr>
@@ -603,6 +603,7 @@ function ScanPanel({
                     <td className="whitespace-nowrap border-b border-border px-3 py-2.5 text-body">{new Date(j.created_at).toLocaleString("en-GB")}</td>
                     <td className="border-b border-border px-3 py-2.5 text-body">{j.ticker}</td>
                     <td className="border-b border-border px-3 py-2.5 text-body">{j.legs.join(", ")}</td>
+                    <td className="whitespace-nowrap border-b border-border px-3 py-2.5 text-body">{j.window}</td>
                     <td className="border-b border-border px-3 py-2.5 text-body">{j.exit_time}</td>
                     <td className="whitespace-nowrap border-b border-border px-3 py-2.5 text-body">{j.start_date} → {j.end_date}</td>
                     <td className="border-b border-border px-3 py-2.5 text-body">
@@ -776,7 +777,7 @@ function ScanPanel({
         )}
       </Modal>
 
-      {job && done > 0 && <StrategyScanReport key={job._id} url={`${SCAN_URL}/${job._id}/results`} initialSelected={job.selected} completed={done} running={running} />}
+      {job && done > 0 && <StrategyScanReport key={job._id} exitTime={list.jobs.find((j) => j._id === job._id)?.exit_time} url={`${SCAN_URL}/${job._id}/results`} initialSelected={job.selected} completed={done} running={running} />}
     </div>
   );
 }
@@ -789,7 +790,7 @@ export default function CryptoStrategyScan() {
   const [loaded, setLoaded] = useState<{ key: number; payload: Payload | null }>({ key: 0, payload: null });
   const [error, setError] = useState("");
   // two pages under the header: the entry-time backtest builder, and the day-wise combine
-  const [page, setPage] = useState<"scan" | "combine" | "top">("scan");
+  const [page, setPage] = useState<"scan" | "combine" | "top" | "history">("scan");
   const [asset, setAssetState] = useState<Asset>(() => (localStorage.getItem(ASSET_KEY) === "ETHUSD" ? "ETHUSD" : "BTCUSD"));
   const assetJobs = useMemo(() => list.jobs.filter((j) => assetOf(j.ticker) === asset), [list.jobs, asset]);
   // switch asset: open that asset's latest scan (or an empty builder on that asset)
@@ -876,7 +877,7 @@ export default function CryptoStrategyScan() {
         ))}
       </div>
       <div className="mb-4 flex gap-1.5 print:hidden">
-        {([["scan", "Entry-time backtest"], ["combine", "Day-wise combine"], ["top", "Top performers"]] as const).map(([k, label]) => (
+        {([["scan", "Entry-time backtest"], ["combine", "Day-wise combine"], ["top", "Top performers"], ["history", `All previous backtests (${list.jobs.length})`]] as const).map(([k, label]) => (
           <button key={k} type="button" onClick={() => setPage(k)} className={`rounded-md border px-4 py-2 text-sm font-semibold ${page === k ? "border-primary bg-primary/10 text-primary" : "border-border text-body"}`}>
             {label}
           </button>
@@ -884,6 +885,58 @@ export default function CryptoStrategyScan() {
       </div>
       {page === "combine" && <StrategyDayCombine key={asset} jobs={assetJobs} />}
       {page === "top" && <StrategyTopPicks key={asset} jobs={assetJobs} />}
+      {page === "history" && (
+        <div className={cardCls}>
+          <h2 className="text-lg font-semibold text-heading">All previous backtests</h2>
+          <p className="mb-3 text-[12px] text-muted">BTC and ETH together, newest first. Open shows that backtest on the Entry-time backtest tab.</p>
+          <div className="overflow-x-auto">
+            <table className="w-full border-separate border-spacing-0 text-[13px]">
+              <thead>
+                <tr>
+                  {["#", "Name", "Asset", "Account", "Created", "Entry window", "Exit", "Dates", "Entry times synced", "Status", "Mark", ""].map((h) => (
+                    <th key={h} className="border-b border-border bg-surface-alt px-3 py-2.5 text-left text-[11px] font-bold uppercase text-body">{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {list.jobs.map((j, i) => (
+                  <tr key={j._id} className={j.mark === "avoided" ? "opacity-50" : j.mark === "selected" ? "bg-emerald-500/5" : ""}>
+                    <td className="border-b border-border px-3 py-2.5 text-body">{i + 1}</td>
+                    <td className="border-b border-border px-3 py-2.5 font-semibold text-heading">{j.name}</td>
+                    <td className="border-b border-border px-3 py-2.5 text-body">{assetOf(j.ticker) === "ETHUSD" ? "ETH" : "BTC"}</td>
+                    <td className="border-b border-border px-3 py-2.5 text-body">{j.account ?? ""}</td>
+                    <td className="whitespace-nowrap border-b border-border px-3 py-2.5 text-body">{new Date(j.created_at).toLocaleString("en-GB")}</td>
+                    <td className="whitespace-nowrap border-b border-border px-3 py-2.5 text-body">{j.window}</td>
+                    <td className="border-b border-border px-3 py-2.5 text-body">{j.exit_time}</td>
+                    <td className="whitespace-nowrap border-b border-border px-3 py-2.5 text-body">{j.start_date} → {j.end_date}</td>
+                    <td className="border-b border-border px-3 py-2.5 text-body">{j.completed}/{j.total}{j.failed > 0 && <span className="text-red-500"> · {j.failed} failed</span>}</td>
+                    <td className="border-b border-border px-3 py-2.5 capitalize text-body">{j.status}</td>
+                    <td className="border-b border-border px-3 py-2.5 capitalize text-body">{j.mark || "—"}</td>
+                    <td className="border-b border-border px-3 py-2.5">
+                      <button type="button" className="rounded-md border border-primary px-3 py-1 text-[12px] font-semibold text-primary hover:bg-primary/10"
+                        onClick={async () => {
+                          try {
+                            const full = await api<Job>(`${SCAN_URL}/${j._id}`);
+                            const a = assetOf(j.ticker);
+                            localStorage.setItem(ASSET_KEY, a);
+                            setAssetState(a);
+                            setJob(full);
+                            setPage("scan");
+                          } catch (e) {
+                            setError((e as Error).message);
+                          }
+                        }}>
+                        Open
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+                {!list.jobs.length && <tr><td colSpan={12} className="px-3 py-6 text-center text-[13px] text-muted">No backtests yet.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
       {ready && (
         <div className={page === "scan" ? "" : "hidden"}>
         <BacktestStrategy

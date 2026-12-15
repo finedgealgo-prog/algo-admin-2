@@ -10,7 +10,7 @@ import { authFetch } from "../../utils/authGuard";
 import BacktestCharges, { type ChargeTotals, type FeeModel } from "./BacktestCharges";
 import CryptoBacktest, { addTrade, computeStats, rawToTrades, sortedPeriods, tradeChargesUsd, type Periods, type RawTrade, type StrategyRow, type Trade } from "./CryptoBacktest";
 import { WEEKDAYS, type Weekday } from "./cryptoBacktestTypes";
-import { useScanQty } from "./useScanQty";
+import { useScanQtyDraft } from "./useScanQty";
 import PickConfigModal from "./PickConfigModal";
 
 const ALGO2 = ((import.meta.env.VITE_ALGO2_API_BASE_URL as string) || "http://localhost:8010").replace(/\/+$/, "");
@@ -21,12 +21,17 @@ export type ScanSummary = {
   name: string;
   mark?: string;
   completed: number;
+  exit_time?: string;
   selected?: { time: string; day: string }[];
 };
 type Pick = { time: string; day: Weekday };
 type Loaded = { sig: string; byTime: Record<string, Trade[]> };
 // common to every card and every result; kept in this browser until changed
 type Settings = { slippage: number; chargesOn: boolean; fee: FeeModel };
+const SNAP_URL = `${ALGO2}/crypto/strategy-scan/snapshots`;
+type Snap = { _id: string; name: string; days: Weekday[]; picks: string[]; qty: Record<string, number>; jobs: string[]; time_from: string; time_to: string; updated_at: string };
+// unsaved ticks (kept while switching tabs, dropped on reload); null = nothing changed
+let draftOff: string[] | null = null;
 const OFF_URL = `${ALGO2}/crypto/strategy-scan/prefs/combine-off`;
 const pickId = (jobId: string, p: Pick) => `${jobId}|${p.time}|${p.day}`;
 const prevDay = (d: Weekday): Weekday => WEEKDAYS[(WEEKDAYS.indexOf(d) + 6) % 7];
@@ -66,7 +71,7 @@ export default function StrategyDayCombine({ jobs }: { jobs: ScanSummary[] }) {
   const [checked, setChecked] = useState<string[]>([]);
   const [loaded, setLoaded] = useState<Record<string, Loaded>>({});
   const [error, setError] = useState("");
-  const { qty, qtyOf, saveQty } = useScanQty();
+  const { qty, qtyOf, saveQty, commit: commitQty, dirty: qtyDirty } = useScanQtyDraft();
   // eye icon next to a strategy's Qty: its configuration in a popup
   const [viewRow, setViewRow] = useState<StrategyRow | null>(null);
   const [shown, setShown] = useState<{ n: number; title: string; ids: string[] } | null>(null);
@@ -78,12 +83,23 @@ export default function StrategyDayCombine({ jobs }: { jobs: ScanSummary[] }) {
   // numbers but still listed. Saved in the DB until switched on again.
   const [off, setOff] = useState<string[]>([]);
   const [offLoaded, setOffLoaded] = useState(false);
+  const [offDirty, setOffDirty] = useState(draftOff !== null);
+  // write the ticks and qty to the DB (Save / Update / Save as)
+  const commitDraft = async () => {
+    if (draftOff !== null) {
+      const r = await authFetch(OFF_URL, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ off: draftOff }) });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      draftOff = null;
+      setOffDirty(false);
+    }
+    await commitQty();
+  };
   useEffect(() => {
     authFetch(OFF_URL)
       .then(async (r) => (r.ok ? ((await r.json()) as { off: string[] }).off : []))
       .catch(() => [] as string[])
       .then((list) => {
-        setOff(list);
+        setOff(draftOff ?? list);
         setOffLoaded(true);
       });
   }, []);
@@ -93,7 +109,8 @@ export default function StrategyDayCombine({ jobs }: { jobs: ScanSummary[] }) {
       changes.forEach(([id, on]) => (on ? next.delete(id) : next.add(id)));
       if (next.size === cur.length && cur.every((x) => next.has(x))) return cur;
       const list = Array.from(next);
-      void authFetch(OFF_URL, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ off: list }) });
+      draftOff = list;
+      setOffDirty(true);
       return list;
     });
   const toggleOff = (id: string) => setPickChecked([[id, off.includes(id)]]);
@@ -176,6 +193,7 @@ export default function StrategyDayCombine({ jobs }: { jobs: ScanSummary[] }) {
           name: `${c.job.name} · ${p.time} · ${cap(p.day).slice(0, 3)}`,
           ticker: "",
           entryTime: p.time,
+          exitTime: c.job.exit_time,
           checked: !off.includes(pickId(c.job._id, p)),
           multiplier: qtyOf(pickId(c.job._id, p)),
           weekdays: Object.fromEntries(WEEKDAYS.map((d) => [d, d === p.day])) as StrategyRow["weekdays"],
@@ -196,10 +214,83 @@ export default function StrategyDayCombine({ jobs }: { jobs: ScanSummary[] }) {
     setShown(null);
   }, [days, from, to]);
 
+  const checkedIds = checked.filter((id) => eligible.some((e) => e.job._id === id));
+  // ── saved sets: days, time window, ticked cards, counted entry times and their qty ──
+  const [snaps, setSnaps] = useState<Snap[]>([]);
+  const [active, setActive] = useState<{ id: string; name: string } | null>(null);
+  const [saveName, setSaveName] = useState<string | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [pendingOpen, setPendingOpen] = useState<string[] | null>(null);
+  const loadSnaps = () =>
+    authFetch(`${SNAP_URL}?kind=combine`)
+      .then(async (r) => (r.ok ? ((await r.json()) as { snapshots: Snap[] }).snapshots : []))
+      .catch(() => [] as Snap[])
+      .then(setSnaps);
+  useEffect(() => {
+    void loadSnaps();
+  }, []);
+  const countedIds = cards.filter((c) => checkedIds.includes(c.job._id)).flatMap((c) => c.picks.map((p) => pickId(c.job._id, p))).filter((id) => !off.includes(id));
+  const write = async (method: "POST" | "PUT", name: string, id?: string) => {
+    setMsg("");
+    try {
+      const body = { name, kind: "combine", days, picks: countedIds, qty: Object.fromEntries(countedIds.map((i) => [i, qtyOf(i)])), jobs: checkedIds, time_from: from, time_to: to };
+      const r = await authFetch(id ? `${SNAP_URL}/${id}` : SNAP_URL, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { detail?: string }).detail ?? `HTTP ${r.status}`);
+      const saved = (await r.json()) as Snap;
+      await commitDraft();
+      setActive({ id: saved._id, name: saved.name });
+      setSaveName(null);
+      setMsg(`Saved "${saved.name}"`);
+      void loadSnaps();
+    } catch (e) {
+      setMsg(`Could not save: ${(e as Error).message}`);
+    }
+  };
+  const openSnap = async (sn: Snap) => {
+    const dayList = WEEKDAYS.filter((d) => sn.days.includes(d));
+    if (!dayList.length || !offLoaded) return;
+    setDays(dayList);
+    setFrom(sn.time_from);
+    setTo(sn.time_to);
+    setChecked(sn.jobs);
+    // entry times of the saved cards: counted if they were saved, ignored otherwise
+    const changes: [string, boolean][] = [];
+    jobs.filter((j) => sn.jobs.includes(j._id)).forEach((j) =>
+      ((j.selected ?? []) as Pick[]).filter((p) => counts(p, dayList, sn.time_from, sn.time_to)).forEach((p) => changes.push([pickId(j._id, p), sn.picks.includes(pickId(j._id, p))])),
+    );
+    setPickChecked(changes);
+    try {
+      await saveQty(Object.fromEntries(sn.picks.map((i) => [i, sn.qty[i] ?? 1])));
+    } catch {
+      /* qty stays as it was */
+    }
+    setActive({ id: sn._id, name: sn.name });
+    setSaveName(null);
+    setMsg("");
+    setPendingOpen(sn.jobs);
+  };
+  // once the opened set's backtests are loaded, show its combined result
+  useEffect(() => {
+    if (!pendingOpen) return;
+    const ids = pendingOpen.filter((id) => eligible.some((e) => e.job._id === id));
+    if (ids.length && ids.every((id) => loaded[id])) {
+      setPendingOpen(null);
+      show(ids);
+    }
+  }, [pendingOpen, eligible, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
+  const removeSnap = async (sn: Snap) => {
+    if (!window.confirm(`Delete saved set "${sn.name}"?`)) return;
+    await authFetch(`${SNAP_URL}/${sn._id}`, { method: "DELETE" });
+    if (active?.id === sn._id) setActive(null);
+    void loadSnaps();
+  };
+  const th = "border-b border-border bg-surface-alt px-3 py-2.5 text-left text-[11px] font-bold uppercase text-body whitespace-nowrap";
+  const td = "border-b border-border px-3 py-2.5 text-left text-heading whitespace-nowrap";
+
   const toggleDay = (d: Weekday) => setDays((cur) => (cur.includes(d) ? cur.filter((x) => x !== d) : [...cur, d]));
   const toggleCard = (id: string) => setChecked((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
   const ready = (id: string) => Boolean(loaded[id]);
-  const checkedIds = checked.filter((id) => eligible.some((e) => e.job._id === id));
 
   return (
     <div className="space-y-5">
@@ -331,6 +422,70 @@ export default function StrategyDayCombine({ jobs }: { jobs: ScanSummary[] }) {
           <CryptoBacktest key={`${shown.n}|${JSON.stringify(settings)}`} embedded={{ rows: shownRows, chargesOn: settings.chargesOn, feeModel: settings.fee, onChecked: setPickChecked , onSaveQty: saveQty , onViewConfig: setViewRow }} />
         </div>
       )}
+      <div className={cardCls}>
+        <h3 className="font-semibold text-heading">Saved sets ({snaps.length})</h3>
+        <p className="mb-3 text-[12px] text-muted">Each keeps the day(s), time window, ticked cards, counted entry times and their qty. View details brings them back here.</p>
+        {!snaps.length ? (
+          <p className="text-sm text-muted">Nothing saved yet. Tick cards above and use Save at the bottom.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full border-separate border-spacing-0 text-[13px]">
+              <thead><tr>{["Name", "Days", "Backtests", "Entry times", "Saved", ""].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
+              <tbody>
+                {snaps.map((sn) => (
+                  <tr key={sn._id} className={active?.id === sn._id ? "bg-primary/10" : ""}>
+                    <td className={`${td} font-semibold`}>{sn.name}</td>
+                    <td className={td}>{sn.days.map((d) => cap(d).slice(0, 3)).join(", ")}{sn.time_from && sn.time_to ? ` · ${sn.time_from}–${sn.time_to}` : ""}</td>
+                    <td className={td}>{sn.jobs.length}</td>
+                    <td className={td}>{sn.picks.length}</td>
+                    <td className={td}>{new Date(sn.updated_at).toLocaleString("en-GB")}</td>
+                    <td className={td}>
+                      <button type="button" disabled={!offLoaded} onClick={() => void openSnap(sn)} className="mr-2 rounded-md border border-primary px-3 py-1 text-[12px] font-semibold text-primary hover:bg-primary/10 disabled:opacity-50">View details</button>
+                      <button type="button" onClick={() => void removeSnap(sn)} className="rounded-md border border-border px-3 py-1 text-[12px] font-semibold text-body hover:text-red-500">Delete</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <div className="sticky bottom-0 z-30 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card px-4 py-3 shadow-lg print:hidden">
+        <div className="min-w-0 flex-1 text-[12px] text-muted">
+          {active ? <>Opened set: <b className="text-heading">{active.name}</b></> : "No saved set opened"}{(offDirty || qtyDirty) && <b className="ml-2 text-amber-500">· Unsaved changes (reload discards them)</b>} · {checkedIds.length} backtest{checkedIds.length === 1 ? "" : "s"} ticked · {countedIds.length} entry times counted
+          {msg && <span className="ml-2 text-heading">{msg}</span>}
+        </div>
+        {saveName !== null ? (
+          <>
+            <input autoFocus placeholder="Name for this set" value={saveName} onChange={(e) => setSaveName(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && saveName.trim() && void write("POST", saveName.trim())}
+              className="w-64 rounded-md border border-border bg-card px-3 py-2 text-sm text-heading focus:outline-none" />
+            <button type="button" className={primaryBtn} disabled={!saveName.trim()} onClick={() => void write("POST", saveName.trim())}>Save</button>
+            <button type="button" className="rounded-md border border-border px-3 py-2.5 text-sm font-semibold text-body" onClick={() => setSaveName(null)}>Cancel</button>
+          </>
+        ) : (
+          <div className="relative">
+            <button type="button" className={primaryBtn} onClick={() => setMenuOpen((o) => !o)}>Save ▾</button>
+            {menuOpen && (
+              <div className="absolute bottom-full right-0 mb-2 w-60 overflow-hidden rounded-md border border-border bg-card text-sm shadow-lg">
+                {([
+                  ["Save", "Save as a new set (asks a name)", !!active || !checkedIds.length, () => setSaveName("")],
+                  [active ? `Update “${active.name}”` : "Update", "Overwrite the opened set", !active || !checkedIds.length, () => active && void write("PUT", active.name, active.id)],
+                  ["Save as…", "Keep the opened set, save a copy with a new name", !checkedIds.length, () => setSaveName("")],
+                ] as [string, string, boolean, () => void][]).map(([label, hint, disabled, run]) => (
+                  <button key={label} type="button" disabled={disabled} onClick={() => { setMenuOpen(false); run(); }}
+                    className="block w-full px-4 py-2.5 text-left hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-40">
+                    <span className="block font-semibold text-heading">{label}</span>
+                    <span className="block text-[11px] text-muted">{hint}</span>
+                  </button>
+                ))}
+                {active && <button type="button" onClick={() => { setMenuOpen(false); setActive(null); }} className="block w-full border-t border-border px-4 py-2.5 text-left text-[12px] text-muted hover:bg-primary/10">Close opened set</button>}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
       <PickConfigModal row={viewRow} onClose={() => setViewRow(null)} />
     </div>
   );

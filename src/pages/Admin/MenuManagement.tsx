@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Sortable from "sortablejs";
 import { Navigate } from "react-router";
-import { Check, ChevronDown, ChevronRight, Copy, GripVertical, Home, Link2, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Copy, GripVertical, Home, Link2, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import PageMeta from "../../components/common/PageMeta";
 import { Modal } from "../../components/ui/modal";
 import StatusToast, { type ToastMessage } from "../../components/common/StatusToast";
@@ -49,6 +49,7 @@ interface Menu {
 interface Form {
   id?: string; type: "group" | "link"; parent_key: string | null; label: string; path: string; icon: string;
   role: string; route_patterns: string[]; conditions: Condition[]; open_in: string; is_active: boolean;
+  existing?: boolean; // submenu form: pick a menu that already exists instead of typing a new one
 }
 
 async function readError(res: Response) {
@@ -129,6 +130,7 @@ export default function MenuManagement() {
   const [form, setForm] = useState<Form | null>(null);
   const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [existingQuery, setExistingQuery] = useState("");
   const [confirmDelete, setConfirmDelete] = useState<Menu | null>(null);
   const [landing, setLanding] = useState<Record<string, string>>({}); // role → key of the page it lands on after login
   const [copyFor, setCopyFor] = useState<Menu | null>(null);
@@ -175,6 +177,17 @@ export default function MenuManagement() {
   }, [mine]);
   const byId = useMemo(() => new Map(menus.map((m) => [m.id, m])), [menus]);
   const byKey = useMemo(() => new Map(menus.map((m) => [m.key, m])), [menus]);
+
+  // every link any login already has, for the submenu form's "Existing menu" search
+  const existingLinks = useMemo(() => {
+    const byPath = new Map<string, { menu: Menu; roles: string[] }>();
+    for (const m of menus) {
+      if (m.type !== "link" || !m.path) continue;
+      const hit = byPath.get(m.path);
+      if (hit) { if (!hit.roles.includes(m.role)) hit.roles.push(m.role); } else byPath.set(m.path, { menu: m, roles: [m.role] });
+    }
+    return [...byPath.values()].sort((a, b) => a.menu.label.localeCompare(b.menu.label));
+  }, [menus]);
 
   if (user && !user.is_admin) return <Navigate to="/dashboard" replace />;
 
@@ -330,6 +343,29 @@ export default function MenuManagement() {
     }
   };
 
+  // submenu form → "Existing menu": one click adds a link another login already has
+  const addExisting = async (src: Menu) => {
+    if (!form || !form.parent_key) return;
+    setSaving(true);
+    setFormError("");
+    try {
+      const body = {
+        label: src.label, path: src.path, route_patterns: src.route_patterns ?? [], conditions: src.conditions ?? [],
+        open_in: src.open_in, is_active: true, role: form.role, type: "link", parent_key: form.parent_key,
+      };
+      const res = await authFetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      if (!res.ok) throw new Error(await readError(res));
+      await load();
+      toast("success", `“${src.label}” added.`);
+      reloadAppMenus();
+      setForm(null);
+    } catch (e) {
+      setFormError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const remove = async () => {
     if (!confirmDelete) return;
     try {
@@ -473,16 +509,55 @@ export default function MenuManagement() {
             </div>
             <div className="grid max-h-[62vh] gap-4 overflow-y-auto px-6 py-5">
               {!f.id && (
-                <div className="grid grid-cols-2 gap-2">
+                <div className={`grid gap-2 ${f.parent_key ? "grid-cols-3" : "grid-cols-2"}`}>
                   {([["group", "Menu with submenus", "A heading that opens a list"], ["link", "Single link", "Opens one page directly"]] as const).map(([v, t, h]) => (
-                    <button key={v} type="button" onClick={() => setForm({ ...f, type: v })}
-                      className={`rounded-xl border px-3 py-2 text-left transition ${f.type === v ? "border-primary bg-primary/10" : "border-border hover:border-primary/50"}`}>
+                    <button key={v} type="button" onClick={() => setForm({ ...f, type: v, existing: false })}
+                      className={`rounded-xl border px-3 py-2 text-left transition ${!f.existing && f.type === v ? "border-primary bg-primary/10" : "border-border hover:border-primary/50"}`}>
                       <span className="block text-[13px] font-semibold text-heading">{t}</span>
                       <span className="block text-[11.5px] text-muted">{h}</span>
                     </button>
                   ))}
+                  {f.parent_key && (
+                    <button type="button" onClick={() => { setExistingQuery(""); setForm({ ...f, type: "link", existing: true }); }}
+                      className={`rounded-xl border px-3 py-2 text-left transition ${f.existing ? "border-primary bg-primary/10" : "border-border hover:border-primary/50"}`}>
+                      <span className="block text-[13px] font-semibold text-heading">Existing menu</span>
+                      <span className="block text-[11.5px] text-muted">Search and add one that is already made</span>
+                    </button>
+                  )}
                 </div>
               )}
+              {f.existing && (
+                <div>
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" />
+                    <input autoFocus className="block h-10 w-full rounded-xl border border-border bg-surface-alt/50 pl-9 pr-3.5 text-sm text-heading transition focus:border-primary focus:bg-card focus:outline-none focus:ring-4 focus:ring-primary/15"
+                      value={existingQuery} onChange={(e) => setExistingQuery(e.target.value)} placeholder="Search menu name or URL…" />
+                  </div>
+                  <div className="mt-2 max-h-[34vh] overflow-y-auto rounded-xl border border-border">
+                    {(() => {
+                      const q = existingQuery.trim().toLowerCase();
+                      const list = existingLinks.filter(({ menu, roles }) => !q || `${menu.label} ${menu.path} ${roles.map((r) => ROLE_LABEL[r]).join(" ")}`.toLowerCase().includes(q));
+                      if (!list.length) return <p className="py-6 text-center text-[13px] text-muted">No menu found.</p>;
+                      return list.map(({ menu, roles }) => {
+                        const have = minePaths.has(menu.path);
+                        return (
+                          <button key={menu.path} type="button" disabled={have || saving} onClick={() => void addExisting(menu)}
+                            className={`flex w-full items-center gap-3 border-b border-border px-3.5 py-2.5 text-left last:border-b-0 ${have ? "opacity-55" : "hover:bg-surface-alt"}`}>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-[13px] font-semibold text-heading">{menu.label}</span>
+                              <span className="block truncate font-mono text-[11px] text-muted">{menu.path}</span>
+                            </span>
+                            <span className="hidden shrink-0 text-[10.5px] text-muted sm:block">{roles.map((r) => ROLE_LABEL[r]).join(", ")}</span>
+                            {have ? <span className="rounded bg-surface-alt px-1.5 py-px text-[10.5px] font-semibold text-muted">already here</span> : <Plus className="size-4 shrink-0 text-primary" />}
+                          </button>
+                        );
+                      });
+                    })()}
+                  </div>
+                  <p className="mt-1.5 text-[12px] text-muted">Click a menu to add it under this heading. Menus already in this login's list are greyed out.</p>
+                </div>
+              )}
+              <div className={f.existing ? "hidden" : "grid gap-4"}>
               <label className="text-[12px] font-semibold text-heading">Menu name
                 <input className={inputCls} value={f.label} onChange={(e) => setForm({ ...f, label: e.target.value })} placeholder="e.g. EOD Score" />
               </label>
@@ -550,12 +625,13 @@ export default function MenuManagement() {
                   <Switch label="Active" checked={f.is_active} onChange={(v) => setForm({ ...f, is_active: v })} />
                 </div>
               </div>
+              </div>
               {formError && <p className="rounded-xl bg-red-500/10 px-3 py-2 text-[13px] text-red-500">{formError}</p>}
             </div>
             <div className="flex justify-end gap-2 rounded-b-3xl border-t border-border bg-surface-alt/40 px-6 py-4">
               <button type="button" className="nx-btn nx-btn-outline h-10 px-5 text-[13px]" onClick={() => setForm(null)} disabled={saving}>Cancel</button>
               <button type="button" className="nx-btn nx-btn-primary h-10 px-6 text-[13px]" onClick={save}
-                disabled={saving || !f.label.trim() || (f.type === "link" && !f.path.trim())}>{saving ? "Saving…" : f.id ? "Save" : "Add"}</button>
+                disabled={saving || !!f.existing || !f.label.trim() || (f.type === "link" && !f.path.trim())}>{saving ? "Saving…" : f.id ? "Save" : "Add"}</button>
             </div>
           </div>
         )}

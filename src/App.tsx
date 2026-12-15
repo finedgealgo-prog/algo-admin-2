@@ -12,6 +12,7 @@ const LegalPage = lazy(() => import("./pages/Legal/LegalPage"));
 const AlgoTestPositions = lazy(() => import("./pages/AlgoTrade/AlgoTestPositions"));
 const FastForward2 = lazy(() => import("./pages/AlgoTrade/FastForward2"));
 const CryptoPnlAnalysis = lazy(() => import("./pages/crypto/CryptoPnlAnalysis"));
+const CryptoDailyReport = lazy(() => import("./pages/crypto/CryptoDailyReport"));
 const CryptoBacktestTabs = lazy(() => import("./pages/crypto/CryptoBacktestTabs"));
 const CryptoBacktestUpload = lazy(() => import("./pages/crypto/CryptoBacktestUpload"));
 const CryptoStrategyScan = lazy(() => import("./pages/crypto/CryptoStrategyScan"));
@@ -29,12 +30,13 @@ const ScannerBacktestPage = lazy(() => import("./pages/scanner/ScannerBacktest")
 const CombainedBacktestPage = lazy(() => import("./pages/scanner/CombainedBacktest"));
 const MultiStrategyPage = lazy(() => import("./pages/scanner/MultiStrategy"));
 const FundamentalsPage = lazy(() => import("./pages/scanner/Fundamentals"));
+const SyncStatusPage = lazy(() => import("./pages/scanner/SyncStatus"));
 const ScannerPortfolioPage = lazy(() => import("./pages/scanner/Portfolio"));
 const ScannerPortfolioDetailPage = lazy(() => import("./pages/scanner/PortfolioDetail"));
 const ModulePage = lazy(() => import("./pages/OtherPage/ModulePage"));
 const NotFound = lazy(() => import("./pages/OtherPage/NotFound"));
 
-const PORTED_PATHS = new Set(["/algotest-positions", "/fast-forward_2", "/crypto/pnl-analysis", "/crypto/strategy-backtest", "/crypto/backtest-upload", "/crypto/strategy", "/crypto/algotest-accounts", "/scanner/eod-score", "/scanner/bees-ratio", "/scanner/portfolio", "/scanner/backtest", "/scanner/multi-strategy", "/scanner/combained-backtest", "/scanner/fundamentals", "/investors/scanner-config", "/admin/menus"]);
+const PORTED_PATHS = new Set(["/algotest-positions", "/fast-forward_2", "/crypto/pnl-analysis", "/crypto/daily-report", "/crypto/strategy-backtest", "/crypto/backtest-upload", "/crypto/strategy", "/crypto/algotest-accounts", "/scanner/eod-score", "/scanner/bees-ratio", "/scanner/portfolio", "/scanner/backtest", "/scanner/multi-strategy", "/scanner/combained-backtest", "/scanner/fundamentals", "/investors/scanner-config", "/scanner/sync-status", "/admin/menus"]);
 
 export default function App() {
   return (
@@ -57,6 +59,7 @@ export default function App() {
             <Route path="/algotest-positions" element={<AlgoTestPositions />} />
             <Route path="/fast-forward_2" element={<FastForward2 />} />
             <Route path="/crypto/pnl-analysis" element={<CryptoPnlAnalysis />} />
+            <Route path="/crypto/daily-report" element={<CryptoDailyReport />} />
             <Route path="/crypto/strategy-backtest" element={<CryptoBacktestTabs />} />
             <Route path="/crypto/backtest-upload" element={<CryptoBacktestUpload />} />
             <Route path="/crypto/strategy" element={<CryptoStrategyScan />} />
@@ -65,6 +68,7 @@ export default function App() {
             <Route path="/investors/accounts" element={<ApiAccounts />} />
             <Route path="/investors/history" element={<InvestorHistory />} />
             <Route path="/investors/scanner-config" element={<ScannerConfig />} />
+            <Route path="/scanner/sync-status" element={<SyncStatusPage />} />
             <Route path="/admin/menus" element={<MenuManagement />} />
             <Route path="/profile" element={<ProfilePage />} />
             <Route path="/my-investment" element={<MyInvestment />} />

@@ -17,6 +17,8 @@ import { useTheme } from "../../context/ThemeContext";
 import { useAuth } from "../../context/AuthContext";
 import { authFetch } from "../../utils/authGuard";
 import DateInput from "../../components/ui/DateInput";
+import DailyReportPanel from "../../components/crypto/DailyReportPanel";
+import LoadingCard from "../../components/crypto/LoadingCard";
 import DailyReportTable, { type DailyReportRow } from "../../components/scanner/DailyReportTable";
 
 const ALGO2_API_BASE = (
@@ -282,6 +284,10 @@ export default function CryptoPnlAnalysis() {
   const { user } = useAuth();
   const canSeeTargetSections = user?.mobile === "7667662644";
   const [targetOpen, setTargetOpen] = useState(false);
+  const [view, setView] = useState<"analysis" | "daily">("analysis");
+  // Both tabs stay mounted once opened (the inactive one is just hidden): switching back is instant instead of
+  // rebuilding every chart of the page. The Daily Report is first mounted on its first visit (so it loads then).
+  const [dailyOpened, setDailyOpened] = useState(false);
   const [data, setData] = useState<ApiResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -627,9 +633,7 @@ export default function CryptoPnlAnalysis() {
     return rows.map((r) => ({ ...r, net: r.gross - r.charges }));
   }, [entries]);
 
-  if (!data && loading) {
-    return <div className="p-10 text-center text-body">Loading Delta PnL history…</div>;
-  }
+  const showLoader = !data && loading; // first load / account change: the loading card replaces the analysis (the top bar stays)
 
   const heatYears = [...new Set(entries.map((e) => e.date.slice(0, 4)))].sort();
   const entryByDate = new Map(entries.map((e) => [e.date, e]));
@@ -701,6 +705,16 @@ export default function CryptoPnlAnalysis() {
             )}
           </div>
         </nav>
+
+        <div className="mb-3 flex gap-2">
+          {([["analysis", "PnL Analysis"], ["daily", "Daily Report"]] as const).map(([k, label]) => (
+            <button key={k} type="button" onClick={() => { if (k === "daily") setDailyOpened(true); setView(k); }}
+              className={`rounded-xl border px-4 py-2 text-[0.88rem] font-semibold ${view === k ? "border-primary bg-primary text-white" : "border-border bg-card text-body hover:text-primary"}`}>{label}</button>
+          ))}
+        </div>
+        {dailyOpened && accountId && <div hidden={view !== "daily"}><DailyReportPanel accountId={accountId} range={range} /></div>}
+        {showLoader && view === "analysis" && <LoadingCard title="Loading PnL analysis…" hint="Fetching the Delta ledger and building the report." />}
+        <div hidden={view === "daily" || showLoader}>
 
         {/* breadcrumb card */}
         <div className="mb-3 rounded-xl border border-border bg-card shadow-[0_1px_2px_rgba(16,24,40,0.05)] px-5 py-3 text-[0.85rem]">
@@ -1205,6 +1219,7 @@ export default function CryptoPnlAnalysis() {
         <div className="pb-2 text-center text-[11px] text-muted">
           Source: Delta Exchange wallet ledger — cashflow + settlement + funding = PnL, commission = charges (broker fee + GST shown separately). Amounts in {sym}.
         </div>
+      </div>
       </div>
     </>
   );

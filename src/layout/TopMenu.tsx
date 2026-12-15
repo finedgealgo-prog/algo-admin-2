@@ -6,7 +6,7 @@ import { useScannerAccess } from "../utils/scannerAccess";
 import { useAppMenus } from "../utils/appMenus";
 import { useAuth } from "../context/AuthContext";
 import { useTheme } from "../context/ThemeContext";
-import { ADMIN_NAV_ITEMS, INVESTOR_NAV_ITEMS, INVESTORS_NAV_ITEM, NAV_ITEMS, SUBADMIN_NAV_ITEMS, isHrefActive, isItemActive, type NavItem, type SubItem, investorScannerItem } from "./navItems";
+import { ADMIN_NAV_ITEMS, ADMIN_SCANNER_ITEM, INVESTOR_NAV_ITEMS, INVESTORS_NAV_ITEM, NAV_ITEMS, SUBADMIN_NAV_ITEMS, isHrefActive, isItemActive, type NavItem, type SubItem, investorScannerItem } from "./navItems";
 
 // Ported from algo-admin's layout/TopMenu.tsx — same menus and behaviour (hover
 // dropdowns, scroll arrows, mobile drawer). The look follows the landing page's sticky
@@ -102,7 +102,7 @@ export default function TopMenu() {
   // menus come from the database (Admin → Menu Management); the built-in ones are only a fallback
   const dynamic = useAppMenus();
   const builtIn = isInvestor ? (scannerAccess?.menu_enabled ? [...INVESTOR_NAV_ITEMS, investorScannerItem(scannerAccess)] : INVESTOR_NAV_ITEMS)
-    : isAdmin ? [...ADMIN_NAV_ITEMS, INVESTORS_NAV_ITEM]
+    : isAdmin ? [...ADMIN_NAV_ITEMS, ADMIN_SCANNER_ITEM, INVESTORS_NAV_ITEM]
     : user?.role === "subadmin" ? [...SUBADMIN_NAV_ITEMS, INVESTORS_NAV_ITEM]
     : NAV_ITEMS;
   const navItems = dynamic.items ?? (dynamic.items === undefined ? [] : builtIn);

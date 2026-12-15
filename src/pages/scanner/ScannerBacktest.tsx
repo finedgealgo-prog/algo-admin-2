@@ -16,7 +16,6 @@ import BacktestResultsOverview from "../../components/scanner/BacktestResultsOve
 import DailyReportTable from "../../components/scanner/DailyReportTable";
 import { EodCapitalSummary, EodInvestmentTable, EodScoreTable, EodSkippedStocks, skipReasonText } from "../../components/scanner/EodResults";
 import { buildBacktestWorkbook, type DailyPoint } from "../../components/scanner/backtestReport";
-import { useAuth } from "../../context/AuthContext";
 import { authFetch } from "../../utils/authGuard";
 import { applyCreditsFromRun, formatResetTime, refreshScannerAccess, useScannerAccess } from "../../utils/scannerAccess";
 import {
@@ -35,6 +34,7 @@ import { BarChart3,
 
 // For now investing is Virtual (Paper Trade) only. Set to true to list the live brokers again.
 const LIVE_BROKERS_ENABLED = false;
+import { clampDate, useScannerDataRange } from "../../utils/scannerDataRange";
 const SIGMA_API_BASE = ((import.meta.env.VITE_SCANNER_API_BASE_URL as string) || (import.meta.env.VITE_SIGMA_API_BASE_URL as string) || "http://localhost:8000/scanner").replace(/\/+$/, "");
 const API_BASE = ((import.meta.env.VITE_API_BASE_URL as string) || "http://localhost:8010/algo").replace(/\/+$/, "");
 const INVEST_BROKER_USER_ID = "69dcf52711877c164638d2a7";
@@ -1398,6 +1398,16 @@ export default function ScannerBacktestPage() {
   const { strategyId = "" } = useParams();
   const location = useLocation();
   const [form, setForm] = useState<FormState>(DEFAULT_FORM);
+  // calendars only allow dates the scanner has data for (first saved day .. latest; today only after the 6 PM IST sync)
+  const dataRange = useScannerDataRange();
+  useEffect(() => {
+    if (!dataRange.max) return;
+    setForm((c) => {
+      const start = clampDate(c.start_date, dataRange);
+      const end = clampDate(c.end_date, dataRange);
+      return start === c.start_date && end === c.end_date ? c : { ...c, start_date: start, end_date: end };
+    });
+  }, [dataRange, form.start_date, form.end_date]);
   // live check of the scoring formula: Score / Run Backtest stay disabled while it is invalid
   const formulaIssue = useMemo(() => validateFormula(form.formula), [form.formula]);
   const priceIssue = priceFilterIssue(form);
@@ -1422,8 +1432,6 @@ export default function ScannerBacktestPage() {
   const [investSummary, setInvestSummary] = useState<InvestmentSummary | null>(null);
   const [investLoading, setInvestLoading] = useState(false);
   // daily backtest credits (scanner/credits.py): admins unlimited, others N per IST day
-  const { user: authUser } = useAuth();
-  const isInvestor = authUser?.role === "investor";
   const scannerAccess = useScannerAccess();
   const creditsLeft = scannerAccess && !scannerAccess.unlimited ? scannerAccess.remaining ?? 0 : null;
   const outOfCredits = creditsLeft !== null && creditsLeft <= 0;
@@ -2017,10 +2025,10 @@ export default function ScannerBacktestPage() {
                     <input className={SBT_INPUT} placeholder="e.g. Momentum Top 20" value={form.strategy_name} onChange={(event) => setField("strategy_name", event.target.value)} />
                   </FormField>
                   <FormField label="Start Date" required>
-                    <DateInput className={`${SBT_INPUT} text-left`} value={form.start_date} max={form.end_date || undefined} onChange={(value) => setField("start_date", value)} placeholder="Pick start date" />
+                    <DateInput className={`${SBT_INPUT} text-left`} value={form.start_date} min={dataRange.min} max={(form.end_date && dataRange.max ? (form.end_date < dataRange.max ? form.end_date : dataRange.max) : form.end_date || dataRange.max) || undefined} onChange={(value) => setField("start_date", value)} placeholder="Pick start date" />
                   </FormField>
                   <FormField label="End Date" required>
-                    <DateInput className={`${SBT_INPUT} text-left`} value={form.end_date} min={form.start_date || undefined} onChange={(value) => setField("end_date", value)} placeholder="Pick end date" />
+                    <DateInput className={`${SBT_INPUT} text-left`} value={form.end_date} min={(form.start_date && dataRange.min ? (form.start_date > dataRange.min ? form.start_date : dataRange.min) : form.start_date || dataRange.min) || undefined} max={dataRange.max} onChange={(value) => setField("end_date", value)} placeholder="Pick end date" />
                   </FormField>
                   <FormField label="Starting Capital" required className="sm:col-span-2" prefix="₹">
                     <input className={`${SBT_INPUT} pl-8`} inputMode="decimal" value={form.starting_capital} onChange={(event) => setField("starting_capital", event.target.value)} />
@@ -2217,19 +2225,16 @@ export default function ScannerBacktestPage() {
                 )}
                 <div className="flex flex-wrap items-center gap-2">
                   {resultTab === "score" ? (
-                    // investors only research here — placing broker orders stays with the admin / sub-admin
-                    isInvestor ? null : (
-                      <button
-                        type="button"
-                        onClick={openInvestModal}
-                        disabled={investLoading || scoreLoading || !investmentResult.length}
-                        title={investmentResult.length ? undefined : "Get a score first"}
-                        className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-6 text-sm font-semibold text-white shadow-[0_10px_24px_-12px_rgb(var(--nx-primary-rgb)/0.9)] transition hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        <Rocket className="size-4" aria-hidden="true" />
-                        {investLoading ? "Investing..." : "Invest Now"}
-                      </button>
-                    )
+                    <button
+                      type="button"
+                      onClick={openInvestModal}
+                      disabled={investLoading || scoreLoading || !investmentResult.length}
+                      title={investmentResult.length ? undefined : "Get a score first"}
+                      className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-6 text-sm font-semibold text-white shadow-[0_10px_24px_-12px_rgb(var(--nx-primary-rgb)/0.9)] transition hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      <Rocket className="size-4" aria-hidden="true" />
+                      {investLoading ? "Investing..." : "Invest Now"}
+                    </button>
                   ) : (
                     <>
                       {scannerAccess ? (

@@ -79,6 +79,7 @@ export const NAV_ITEMS: NavItem[] = [
       { label: "Open Interest", href: "/simulator/crypto-open-interest" },
       { label: "Straddle Chart", href: "/simulator/crypto-straddle-chart" },
       { label: "PnL Analysis", href: "/crypto/pnl-analysis" },
+      { label: "Daily Report", href: "/crypto/daily-report" },
       { label: "Strategy Backtest", href: "/crypto/strategy-backtest" },
       { label: "Strategy", href: "/crypto/strategy" },
       { label: "AlgoTest Accounts", href: "/crypto/algotest-accounts" },
@@ -191,7 +192,7 @@ export const INVESTOR_NAV_ITEMS: NavItem[] = [
     id: "crypto",
     label: "Crypto",
     icon: Bitcoin,
-    children: [{ label: "Strategy Backtest", href: "/crypto/strategy-backtest" }],
+    children: [{ label: "Daily Report", href: "/crypto/daily-report" }, { label: "Strategy Backtest", href: "/crypto/strategy-backtest" }],
   },
 ];
 export const INVESTOR_PATHS = INVESTOR_NAV_ITEMS.flatMap((i) => (i.children ? i.children.map((c) => c.href) : [i.href!]));
@@ -235,11 +236,17 @@ export const INVESTORS_NAV_ITEM: NavItem = {
 
 // A sub-admin's main menu: NAV_ITEMS plus Crypto → Backtest Upload (daily AlgoTest upload;
 // the API refuses it for anyone else — routers/crypto_backtest.py).
+const SYNC_STATUS_SUB: SubItem = { label: "Sync Status", href: "/scanner/sync-status" };
 export const SUBADMIN_NAV_ITEMS: NavItem[] = NAV_ITEMS.map((item) =>
   item.id === "crypto"
     ? { ...item, children: [...(item.children ?? []), { label: "Backtest Upload", href: "/crypto/backtest-upload" }] }
-    : item,
+    : item.id === "scanner"
+      ? { ...item, children: [...(item.children ?? []), SYNC_STATUS_SUB] }
+      : item,
 );
+
+// An admin's menu has no scanner pages; this gives them the finEdge Scanner menu with Sync Status only.
+export const ADMIN_SCANNER_ITEM: NavItem = { id: "scanner", label: "finEdge Scanner", icon: ScanSearch, children: [SYNC_STATUS_SUB] };
 
 // Exact match, or a prefix match for routes that carry dynamic segments.
 export function isHrefActive(pathname: string, href: string): boolean {

@@ -15,6 +15,7 @@ import { FormField, FormSection, SBT_INPUT, ToggleSwitch } from "../../component
 import { rolloverPicks } from "../../components/scanner/stockRollover";
 import { EodCapitalSummary, EodInvestmentTable, EodScoreTable, EodSkippedStocks, type EodStock } from "../../components/scanner/EodResults";
 
+import { clampDate, useScannerDataRange } from "../../utils/scannerDataRange";
 const SIGMA_API_BASE = ((import.meta.env.VITE_SCANNER_API_BASE_URL as string) || "http://localhost:8000/scanner").replace(/\/+$/, "");
 // stock rollover looks this far down the ranking for a stock it can afford (Exit Rank is set on Backtest)
 const ROLLOVER_MAX_RANK = 25;
@@ -189,6 +190,16 @@ function toEodStock(row: ScoreRow): EodStock {
 export default function EodScorePage() {
   const navigate = useNavigate();
   const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS);
+  // only dates the scanner has data for: not before the first saved day, not in the future,
+  // and today only after the 6 PM IST sync (until then the latest day is the previous trading day)
+  const dataRange = useScannerDataRange();
+  useEffect(() => {
+    if (!dataRange.max) return;
+    setFilters((c) => {
+      const next = clampDate(c.scoreDate, dataRange);
+      return next === c.scoreDate ? c : { ...c, scoreDate: next };
+    });
+  }, [dataRange, filters.scoreDate]);
   // same list as Backtest → Stock Universe (GET /universes)
   const [universes, setUniverses] = useState<OptionItem[]>([]);
   const [sectors, setSectors] = useState<OptionItem[]>([]);
@@ -394,7 +405,7 @@ export default function EodScorePage() {
                     <input className={SBT_INPUT} inputMode="numeric" value={filters.topN} onChange={(e) => handleFieldChange("topN", e.target.value)} />
                   </FormField>
                   <FormField label="Score Date" required>
-                    <DateInput className={`${SBT_INPUT} text-left`} value={filters.scoreDate} onChange={(v) => handleFieldChange("scoreDate", v)} placeholder="Pick score date" />
+                    <DateInput className={`${SBT_INPUT} text-left`} value={filters.scoreDate} min={dataRange.min} max={dataRange.max} onChange={(v) => handleFieldChange("scoreDate", v)} placeholder="Pick score date" />
                   </FormField>
                   <div>
                     <span className="mb-1.5 block text-[11.5px] font-semibold uppercase tracking-[0.04em] text-muted">
